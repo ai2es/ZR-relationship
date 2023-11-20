@@ -127,3 +127,7 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# batch files and output files need not be on github repo
+src/batch/
+
