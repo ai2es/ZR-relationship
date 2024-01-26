@@ -41,7 +41,7 @@ def execute_exp(args = None):
     print(file_path)
 
     # Create the directory path if it doesn't exist
-    base_dir = "/ourdisk/hpc/ai2es/vishnupk/radar"
+    base_dir = "/ourdisk/hpc/ai2es/vishnupk/radar/trial"
     date_str = f"{args.location}/{args.year:04d}/{args.month:02d}/{args.day:02d}"
     output_dir = os.path.join(base_dir, date_str)
     os.makedirs(output_dir, exist_ok=True)
