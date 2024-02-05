@@ -8,6 +8,9 @@ import cartopy.feature as cfeature
 import warnings
 import pandas as pd
 import os
+import glob
+import netCDF4 as nc
+import geopy.distance as distance 
 
 warnings.filterwarnings("ignore")
 
@@ -27,6 +30,46 @@ def create_parser():
     return parser
 
 
+def return_filenames(args = None):
+    '''
+    Return the filenames of the data files to be downloaded
+    '''
+    
+    if args is None:
+        # parse the command line arguments
+        args = create_parser().parse_args()
+    # Print the arguments
+    print(args)
+
+    # Construct the file path based on the arguments
+    file_path = f"s3://noaa-nexrad-level2/{args.year:04d}/{args.month:02d}/{args.day:02d}/{args.location}/{args.location}{args.year:04d}{args.month:02d}{args.day:02d}_{args.hour}*" # .format(args.year, args.month, args.day, args.location, args.location, args.year, args.month, args.day)
+    print(file_path)
+    
+    # Connect to the S3 bucket and get the list of files in the path specified.
+    fs = fsspec.filesystem("s3", anon=True)
+    files = sorted(fs.glob(file_path))
+    files = [file for file in files if "MDM" not in file]  # Remove files containing "mdm" in their name
+    print(" There are " + str(len(files)) + " files for the specified date and time.")
+    
+    return files
+
+def get_precip_files(args = None):
+    """
+    Return the filenames of the data files from the mesonet precip data. 
+    This data contains 5M precipitation values for a particular location. (Not the radar data)
+    These files are in netcdf format and are stored in OURDISK at OU. 
+    """
+    
+    # print(args)
+    # args = args or create_parser().parse_args()
+    
+    files = []
+    file_path = f"/ourdisk/hpc/ai2es/datasets/auto_archive_notyet/NYSM/archive/nysm/netcdf/proc/{args.year:04d}/{args.month:02d}/*{args.day:02d}.nc"
+    for name in glob.glob(file_path):
+        print(name)
+        files.append(name)
+
+    return files 
 
 
 def execute_exp(args = None):
@@ -71,6 +114,29 @@ def execute_exp(args = None):
         # Save the dataframe to a csv file in the specified path
         df.to_csv(output_file, index=False)
     
+def build_data(args):
+    """
+    This function builds the data for the given date and a mesonet location.
+    """
+    
+    # Get the precipitation data from the mesonet files for the specified date. 
+    
+    files = get_precip_files(args)
+    if len(files) == 0:
+        print("No files found for the given date.")
+        return None
+    elif (len(files) == 1):
+        print("Only one day's data is requested")
+        precip = nc.Dataset(files[0])
+    else:
+        print("Multiple days data is requested")
+        print("Still need to implement this.")
+        return None
+    
+    precip['station'][:].index(args.mesonet_location)
+    
+    return data 
+
 
 if __name__ == "__main__":
 
