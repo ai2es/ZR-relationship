@@ -66,11 +66,16 @@ def get_precip_files(args = None):
     files = []
     file_path = f"/ourdisk/hpc/ai2es/datasets/auto_archive_notyet/NYSM/archive/nysm/netcdf/proc/{args.year:04d}/{args.month:02d}/*{args.day:02d}.nc"
     for name in glob.glob(file_path):
-        print(name)
+        # print(name)
         files.append(name)
 
     return files 
 
+def getRadarData(filename):
+    return pyart.io.read_nexrad_archive(f's3://{file}')
+
+def getMesonetData(filename):
+    return nc.Dataset(filename)
 
 def execute_exp(args = None):
     if args is None:
@@ -114,28 +119,30 @@ def execute_exp(args = None):
         # Save the dataframe to a csv file in the specified path
         df.to_csv(output_file, index=False)
     
-def build_data(args):
-    """
-    This function builds the data for the given date and a mesonet location.
-    """
+
+
+# def build_data(args):
+#     """
+#     This function builds the data for the given date and a mesonet location.
+#     """
     
-    # Get the precipitation data from the mesonet files for the specified date. 
+#     # Get the precipitation data from the mesonet files for the specified date. 
     
-    files = get_precip_files(args)
-    if len(files) == 0:
-        print("No files found for the given date.")
-        return None
-    elif (len(files) == 1):
-        print("Only one day's data is requested")
-        precip = nc.Dataset(files[0])
-    else:
-        print("Multiple days data is requested")
-        print("Still need to implement this.")
-        return None
+#     files = get_precip_files(args)
+#     if len(files) == 0:
+#         print("No files found for the given date.")
+#         return None
+#     elif (len(files) == 1):
+#         print("Only one day's data is requested")
+#         precip = nc.Dataset(files[0])
+#     else:
+#         print("Multiple days data is requested")
+#         print("Still need to implement this.")
+#         return None
     
-    precip['station'][:].index(args.mesonet_location)
+#     precip['station'][:].index(args.mesonet_location)
     
-    return data 
+#     return data 
 
 
 if __name__ == "__main__":
