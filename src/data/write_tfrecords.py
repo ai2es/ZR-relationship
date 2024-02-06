@@ -21,14 +21,12 @@ There is no need to convert existing code to use TFRecords, unless you are using
 You can refer to Better performance with the tf.data API for dataset performance tips.
 """
 
-from turtle import down
 import tensorflow as tf
-import os
 import numpy as np
-import glob
 from datetime import datetime
 import download
-
+from parser import create_parser
+ 
 # Fundamentally, a tf.train.Example is a {"string": tf.train.Feature} mapping.
 # The tf.train.Feature message type can accept one of the following three types (See the .proto file for reference).
 
@@ -61,7 +59,7 @@ into a Tensor of a specified type.
 
 if __name__ == "__main__":
     
-    args = download.create_parser().parse_args()
+    args = create_parser().parse_args()
     print(args)
     
     # Get the radar files and the precip files

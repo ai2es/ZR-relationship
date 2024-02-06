@@ -1,4 +1,6 @@
 import argparse
+import sys
+sys.path.append('../')
 import pyart
 import fsspec
 from metpy.plots import USCOUNTIES
@@ -10,24 +12,25 @@ import pandas as pd
 import os
 import glob
 import netCDF4 as nc
-import geopy.distance as distance 
+import geopy.distance as distance
+from parser import create_parser
 
 warnings.filterwarnings("ignore")
 
-def create_parser():
-    '''
-    Create argument parser
-    '''
-    # Create an argument parser
-    parser = argparse.ArgumentParser(description='Data Downloader', fromfile_prefix_chars='@')
+# def create_parser():
+#     '''
+#     Create argument parser
+#     '''
+#     # Create an argument parser
+#     parser = argparse.ArgumentParser(description='Data Downloader', fromfile_prefix_chars='@')
 
-    # Add arguments for year, month, day, and location
-    parser.add_argument('--year', type=int, help='Year of the data')
-    parser.add_argument('--month', type=int, help='Month of the data')
-    parser.add_argument('--day', type=int, help='Day of the data')
-    parser.add_argument('--location', type=str, help='Location of the data')
+#     # Add arguments for year, month, day, and location
+#     parser.add_argument('--year', type=int, help='Year of the data')
+#     parser.add_argument('--month', type=int, help='Month of the data')
+#     parser.add_argument('--day', type=int, help='Day of the data')
+#     parser.add_argument('--location', type=str, help='Location of the data')
 
-    return parser
+#     return parser
 
 
 def return_filenames(args = None):

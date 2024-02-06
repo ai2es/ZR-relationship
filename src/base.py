@@ -21,26 +21,27 @@ import pytz
 import time 
 import s3fs
 from data import download 
+from data.parser import create_parser
 
 
-def create_parser():
-    '''
-    Create argument parser
-    '''
-    # Create an argument parser
-    parser = argparse.ArgumentParser(description='Data Downloader', fromfile_prefix_chars='@')
+# def create_parser():
+#     '''
+#     Create argument parser
+#     '''
+#     # Create an argument parser
+#     parser = argparse.ArgumentParser(description='Data Downloader', fromfile_prefix_chars='@')
 
-    # Add arguments for year, month, day, and location of the data. 
-    parser.add_argument('--year', type=int, default = 2021, help='Year of the data')
-    parser.add_argument('--month', type=int, default = 5, help='Month of the data')
-    parser.add_argument('--day', type=int, default = 20,help='Day of the data')
-    parser.add_argument('--hour', type=str, default = "*", help='Hour of the data in string format') # Hour is defined as a string because we can have multiple hours.
-    # parser.add_argument('--minute', type=int, default = 0, help='Minute of the data')
-    # parser.add_argument('--second', type=int, default = 0, help='Second of the data')
-    parser.add_argument('--location', type=str, default = "KENX", help='Location of the data')
-    parser.add_argument('--mesonet_location', type=str, default = "VOOR", help='Location of the data')
+#     # Add arguments for year, month, day, and location of the data. 
+#     parser.add_argument('--year', type=int, default = 2021, help='Year of the data')
+#     parser.add_argument('--month', type=int, default = 5, help='Month of the data')
+#     parser.add_argument('--day', type=int, default = 20,help='Day of the data')
+#     parser.add_argument('--hour', type=str, default = "*", help='Hour of the data in string format') # Hour is defined as a string because we can have multiple hours.
+#     # parser.add_argument('--minute', type=int, default = 0, help='Minute of the data')
+#     # parser.add_argument('--second', type=int, default = 0, help='Second of the data')
+#     parser.add_argument('--location', type=str, default = "KENX", help='Location of the data')
+#     parser.add_argument('--mesonet_location', type=str, default = "VOOR", help='Location of the data')
 
-    return parser
+#     return parser
 
 
 def execute_exp(args):
