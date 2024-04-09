@@ -14,7 +14,7 @@ def create_parser():
     parser.add_argument('--hour', type=str, default = "*", help='Hour of the data in string format') # Hour is defined as a string because we can have multiple hours.
     # parser.add_argument('--minute', type=int, default = 0, help='Minute of the data')
     # parser.add_argument('--second', type=int, default = 0, help='Second of the data')
-    parser.add_argument('--location', type=str, default = "KENX", help='Location of the data')
+    parser.add_argument('--location', type=str, default = None, help='Location of the radar data') # if None will take the closest radar location to the mesonet location
     parser.add_argument('--mesonet_location', type=str, default = "VOOR", help='Location of the data')
 
     return parser

@@ -21,11 +21,15 @@ There is no need to convert existing code to use TFRecords, unless you are using
 You can refer to Better performance with the tf.data API for dataset performance tips.
 """
 
+from gettext import find
+from requests import get
 import tensorflow as tf
 import numpy as np
 from datetime import datetime
 import download
 from parser import create_parser
+import sys
+sys.path.append('./')
  
 # Fundamentally, a tf.train.Example is a {"string": tf.train.Feature} mapping.
 # The tf.train.Feature message type can accept one of the following three types (See the .proto file for reference).
@@ -55,20 +59,77 @@ into a Tensor of a specified type.
 .ParseFromString, parses a binary-string to fill a proto
 """
 
+def find_nearest_index(array, value):
+    array = np.asarray(array)
+    idx = (np.abs(array - value)).argmin()
+    return idx
 
+def getTimeString(t):
+    return datetime.utcfromtimestamp(t).strftime('%Y%m%d_%H%M%S')
+
+def execute_exp(args):
+    # Get the radar files and the precip files
+    precip_files = download.get_precip_files(args)
+    # print(type(precip_files))
+    mesonet_data = download.getMesonetData(precip_files[0])
+    
+    # Get the station index from the mesonet data
+    station_index = np.where(mesonet_data['station'][:] == args.mesonet_location)[0] 
+    # np.where creates a tuple of arrays. We want the first element of the tuple as the station name is unique.
+
+    station_lon = mesonet_data['lon'][station_index].data
+    station_lat = mesonet_data['lat'][station_index].data
+    print(station_lon, station_lat)
+
+    # Get the radar location
+    if args.location == None:
+        args.location = download.getClosestRadarLocation(args, lat = station_lat, lon = station_lon)
+    
+    # Get the radar files from the location and day
+    radar_files = download.return_filenames(args)
+
+    #Get the radar record times and find the nearest time to the Mesonet station time
+    radar_times = [int(file.split('_')[-2]) for file in radar_files]
+    #Get the time from the station
+    ts = mesonet_data['time_5M'][:].data
+
+    #for t in ts:
+        # Get the time from the timestamp
+    hms = download.getHMS(ts[0])
+    hms = find_nearest_index(radar_times, hms)
+
+    st = getTimeString(ts[0])
+    radarFilename = radar_files[hms]
+    radar = download.getRadarData(radarFilename)
+
+    print('Radar Data Loaded successfully from file: ', radarFilename)
+
+
+    """
+    Get Precipitation data for the mesonet location as an array of 5M precipitation values with respect to time.
+
+    Precipitation data is stored in the mesonet_data['precip_5M'] array. and we will only get the one for the station_index
+    """
+
+    precip_data = mesonet_data['precip'][station_index,:][0].data
+    print(precip_data)
+
+    reflectivity_data = radar.fields['reflectivity']['data']
+    # print(radar.fields.keys())
+    # # print(ts)
+    #print(datetime.utcfromtimestamp(ts[0]).strftime('%Y%m%d_%H%M%S'))
+
+
+    # args = download.create_parser().parse_args()
+    # Get the radar files and the precip files
+    # precip_files = download.get_precip_files(args)
+    return None
 
 if __name__ == "__main__":
     
     args = create_parser().parse_args()
     print(args)
+
+    execute_exp(args)
     
-    # Get the radar files and the precip files
-    precip_files = download.get_precip_files(args)
     
-    print(type(precip_files))
-    precip_data = download.getMesonetData(precip_files[0])
-    
-       
-    # args = download.create_parser().parse_args()
-    # Get the radar files and the precip files
-    # precip_files = download.get_precip_files(args)

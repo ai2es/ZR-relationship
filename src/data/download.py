@@ -1,4 +1,5 @@
 import argparse
+import pickle
 import sys
 sys.path.append('../')
 import pyart
@@ -14,6 +15,7 @@ import glob
 import netCDF4 as nc
 import geopy.distance as distance
 from parser import create_parser
+from datetime import datetime
 
 warnings.filterwarnings("ignore")
 
@@ -75,10 +77,44 @@ def get_precip_files(args = None):
     return files 
 
 def getRadarData(filename):
-    return pyart.io.read_nexrad_archive(f's3://{file}')
+    return pyart.io.read_nexrad_archive(f's3://{filename}')
 
 def getMesonetData(filename):
     return nc.Dataset(filename)
+
+def getHMS(t):
+    return int(datetime.utcfromtimestamp(t).strftime('%H%M%S'))
+
+def getTimeString(t):
+    return datetime.utcfromtimestamp(t).strftime('%Y%m%d_%H%M%S')
+
+def getClosestRadarLocation(args, lon, lat):
+    """
+    This function returns the closest radar location to the mesonet location. 
+    """
+    # Get the lat and lon of the mesonet location
+    mesonet_lat = lat
+    mesonet_lon = lon
+    
+    # Get the lat and lon of the radar locations
+    with open('/home/vishnupk/ai2es/ZR-relationship/src/data/radar_locations.pkl', 'rb') as f:
+        radar_locations = pickle.load(f)
+    
+    radar_lats = radar_locations['latitudes']
+    radar_lons = radar_locations['longitudes']
+    
+    # Calculate the distance between the mesonet location and the radar locations
+    distances = []
+    for i in range(len(radar_lats)):
+        radar_lat = radar_lats[i]
+        radar_lon = radar_lons[i]
+        distances.append(distance.distance((mesonet_lat, mesonet_lon), (radar_lat, radar_lon)).km)
+    
+    # Get the index of the radar location with the minimum distance
+    min_index = distances.index(min(distances))
+    
+    # Return the name of the radar location
+    return radar_locations['locations'][min_index]
 
 def execute_exp(args = None):
     if args is None:
