@@ -67,7 +67,8 @@ def execute_exp(args):
     print(precip_files)
     
     # Extract the reflectivity data from the radar files 
-    radar = pyart.io.read_nexrad_archive(f's3://{radar_files[0]}')
+    radar = download.getRadarData(radar_files[0])
+    # radar = pyart.io.read_nexrad_archive(f's3://{radar_files[0]}')
     reflectivity = radar.fields['reflectivity']['data']
     # Extract the precipitation data from the precip files
     precip = nc.Dataset(precip_files[0])
