@@ -130,4 +130,7 @@ dmypy.json
 
 # batch files and output files need not be on github repo
 src/batch/
+tests/output/
+tests/error/
+tests/out/
 
