@@ -18,6 +18,11 @@ if __name__ == "__main__":
     Other Variables that can be considered from the mesonet site.
     1. Radiometer Data from the mesonet site. 
     2. Temperature Data from the mesonet site.
+    3. Air Temperature
+    4. Dew Point 
+    5. Wind Speed
+    6. Wind Direction 
+    7. Pressure
     
     
     
