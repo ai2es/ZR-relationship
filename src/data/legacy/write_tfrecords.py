@@ -26,7 +26,7 @@ from requests import get
 import tensorflow as tf
 import numpy as np
 from datetime import datetime
-import download
+import src.data.legacy.download as download
 from parser import create_parser
 import sys
 sys.path.append('./')

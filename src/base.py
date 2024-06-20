@@ -20,8 +20,8 @@ import datetime # To convert Unix time to current time datetime.fromtimestamp(#U
 import pytz  
 import time 
 import s3fs
-from data import download 
-from data.parser import create_parser
+from src.data.legacy import download 
+from src.data.legacy.parser import create_parser
 
 
 # def create_parser():
