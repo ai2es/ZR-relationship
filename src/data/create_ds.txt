@@ -2,4 +2,4 @@
 --month=1
 --output_path=/home/vishnupk/ai2es/vishnupk/mesonet/rainy_days/
 --mesonet_base_path=/home/vishnupk/ai2es/vishnupk/NYSM/NYSM/archive/nysm/netcdf/proc/
---station=VOOR
+--station=HARR

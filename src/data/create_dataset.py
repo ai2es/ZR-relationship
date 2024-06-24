@@ -9,7 +9,12 @@ import glob
 import argparse
 import wandb
 import random
-
+import datetime
+import re
+import pytz
+import nexradaws
+import pyart 
+import warnings 
 
 def create_parser():
     '''
@@ -38,8 +43,12 @@ def create_parser():
     
     return parser.parse_args()
 
+def get_radar_name(mesonet_station):
+    radar_meso_map = pd.read_csv('/home/vishnupk/ai2es/ZR-relationship/src/data/radar_meso_map.csv')
+    radar = radar_meso_map[radar_meso_map['mesonet'] == mesonet_station].radar
+    return radar.astype(str).values[0] 
 
-def create_ds(args):
+def create_rainy_ds(args):
     
     # Print Namespace
     print(args)
@@ -58,7 +67,9 @@ def create_ds(args):
     
     if os.path.isfile(out_path + f'rainy_{station_name}_{year}{month:02d}.pkl'):
         print(f'File already exists: {out_path}rainy_{station_name}_{year}{month:02d}.pkl')
-        return
+        print('Reading file instead...')
+        rainy_days = pd.read_pickle(f'{out_path}rainy_{station_name}_{year}{month:02d}.pkl')
+        return rainy_days
         
     # Read the mesonet data
     if not args.nogo:
@@ -90,9 +101,74 @@ def create_ds(args):
         rainy_days.to_pickle(out_path + f'rainy_{station_name}_{year}{month:02d}.pkl')
         print('...')
         print('Done!') 
+        
+        return rainy_days
 
         
+def add_radar_data(rainy_days, args):
     
+    indexes = rainy_days.index
+    site_lat = rainy_days['lat'].iloc[1]
+    site_lon = rainy_days['lon'].iloc[1]
+    radar_id = get_radar_name(args.station) # Closest Radar to the station
+    print(radar_id.upper())
+    awsConn = nexradaws.NexradAwsInterface() 
+    eastern_timezone = pytz.timezone('UTC')
+    reflectivity = []
+    download_scans =[]
+
+    print('len of indexes: ', len(indexes))
+    
+    for index in indexes:
+        dt1 = datetime.datetime.strptime(str(index), '%Y-%m-%d %H:%M:%S')
+        delta = datetime.timedelta(minutes=10)
+        start = eastern_timezone.localize(dt1 - delta)
+        end = eastern_timezone.localize(dt1)
+        radar_scans = awsConn.get_avail_scans_in_range(start, end, radar_id)
+        # print(radar_scans)
+
+        if radar_scans[-1].filename[-3:] != 'MDM':
+            radar_scans = radar_scans[-1]
+
+        else :
+            radar_scans = radar_scans[-2]
+            
+        download_scans.append(radar_scans)
+    
+    print('Number of Files to download: ', len(download_scans))
+    
+    print('Downloading the radar data...') 
+    print('...')
+    reflectivity = []
+    results = awsConn.download(download_scans, '/home/vishnupk/ai2es/vishnupk/radar-cache/', keep_aws_folders=True)
+    for count, scan in enumerate(results.iter_success()):
+        radar = scan.open_pyart()
+        radar_ds = pyart.util.columnsect.get_field_location(radar, site_lat, site_lon)
+        rf = radar_ds['reflectivity'].data
+        
+        wandb.log({'reflectivity': np.max(rf.tolist())}) 
+        
+        reflectivity.append(rf.tolist())
+        
+        #remove previously printed line 
+        print(f'Reflectivity from File {count} read!')
+    
+    ################### FOR TEST ONLY ##############################    
+    # test = True
+    # rainy_days = rainy_days.iloc[1:4] 
+    ################################################################
+    
+    rainy_days.loc[:,'reflectivity'] = reflectivity
+    
+    # wandb.log('reflectivity', rainy_days['reflectivity'])
+    
+    # Save it as pkl file 
+    print(f'Saving the data to: {args.output_path}rr_{args.station}_{args.year}{args.month:02d}.pkl')
+    # if not test:
+    rainy_days.to_pickle(args.output_path + f'rr_{args.station}_{args.year}{args.month:02d}.pkl')
+    print('...')
+    print('Done!') 
+    return rainy_days
 
 if __name__ == "__main__":
     
@@ -108,5 +184,14 @@ if __name__ == "__main__":
                job_type='create_dataset'
                )
     
-    create_ds(args)
+    ds = create_rainy_ds(args)
+
+    if ds is not None:
+        wandb.log({'Number of rainy days': ds.shape[0]})
+        
+        with warnings.catch_warnings(action = 'ignore'):
+            add_radar_data(ds, args)
+    
+    wandb.finish() 
+    print('Done!') 
 # end main
