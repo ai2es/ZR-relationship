@@ -1,7 +1,7 @@
 import pandas as pd 
 import numpy as np
-# import keras
-# import tensorflow as tf 
+import keras
+import tensorflow as tf 
 import wandb
 import matplotlib.pyplot as plt 
 import argparse
@@ -20,10 +20,13 @@ def create_parser():
     parser.add_argument('--data_path', type=str, default='/home/vishnupk/ai2es/vishnupk/dataset/', help='Set the path to where data is saved')
     
     # ZR model arguments 
-    parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
-    parser.add_argument('--set_b', type=bool, default=False, help='Set B to be a constant for ZR model') 
-    parser.add_argument('--a_value', type=float, default=None, help='Value of A for ZR model')
-    parser.add_argument('--b_value', type=float, default=None, help='Value of B for ZR model') 
+    # parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
+    # parser.add_argument('--set_b', type=bool, default=False, help='Set B to be a constant for ZR model') 
+    parser.add_argument('--a', type=float, default=None, help='Value of A for ZR model')
+    parser.add_argument('--b', type=float, default=None, help='Value of B for ZR model') 
+    
+    # Model Parameters 
+    parser.add_argument('--lr', type=float, default=0.0001, help='Learning rate for the model')
     
     return parser.parse_args()
 
@@ -38,15 +41,15 @@ def check_args(args):
         raise ValueError('Year should be between 1900 and 2025') 
     
     # Check if set_a or set_b is set 
-    if args.set_a and args.set_b:
+    if args.a and args.b:
         raise ValueError('Both set_a and set_b cannot be set, This will result in No trainable parameters!') 
     
-    # Check if a_value and b_value are set 
-    if args.set_a and args.a_value is None:
-        raise ValueError('If set_a is set, a_value should also be set') 
+    # # Check if a_value and b_value are set 
+    # if args.set_a and args.a_value is None:
+    #     raise ValueError('If set_a is set, a_value should also be set') 
     
-    if args.set_b and args.b_value is None:
-        raise ValueError('If set_b is set, b_value should also be set') 
+    # if args.set_b and args.b_value is None:
+    #     raise ValueError('If set_b is set, b_value should also be set') 
     
     return args 
 
@@ -135,12 +138,71 @@ def split_data(X, test_size=0.2, val_size=None):
 
 def build_model(args, input_shape):
     
-    return None  
+    # Define the model 
+    
+    
+    # Input Layers  
+    mesonet_data_inner = keras.Input(shape=(input_shape - 1,), name='mesonet_data inner')
+    mesonet_data_outer = keras.Input(shape=(input_shape - 1,), name='mesonet_data outer') 
+    radar_data = keras.Input(shape=(1,), name='radar_data')
+    
+    # Dense Layers 
+    x = keras.layers.Dense(64, activation='elu')(mesonet_data_inner)
+    x = keras.layers.BatchNormalization()(x)  
+    x = keras.layers.Dense(32, activation='elu')(x)
+    x = keras.layers.BatchNormalization()(x) 
+    x = keras.layers.Dense(16, activation='elu')(x) 
+    x = keras.layers.BatchNormalization()(x) 
+    
+    # output layers for inner model 
+    inner_a = keras.layers.Dense(1, activation='elu', name='parameter A')(x)
+    inner_b = keras.layers.Dense(1, activation='sigmoid', name='parameter B')(x) 
+    
+    # Adjustment to inner layer 
+    
+    # elu + 1 is used to ensure that the value is always positive 
+    inner_a = inner_a + 1 
+    
+    # To get b range from 1 to 2 
+    inner_b = inner_b + 1 
+    
+    # Edit the model for setting A and B as constants 
+    if args.a is not None:
+        inner_a = keras.layers.Lambda(lambda x: args.a, name='parameter A')(inner_a) 
+    if args.b is not None: 
+        inner_b = keras.layers.Lambda(lambda x: args.b, name='parameter B')(inner_b)  
+     
+    
+    inner_model = keras.Model(inputs=mesonet_data_inner, outputs=[inner_a,inner_b], name = 'Inner_Model')
+    
+    # Define Outer model 
+    a2, b2 = inner_model(mesonet_data_outer) 
+    
+    # Compute the ZR relationship using the formula
+    
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.pow(10, x/10),output_shape=(1,), name='Z_mm')(radar_data)
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.divide_no_nan(x[0], x[1]),output_shape=(1,), name='Z over a')((Z_mm, a2))
+    r = keras.layers.Lambda(lambda x: tf.math.pow(x[0], 1/x[1]), output_shape=(1,), name='precip_rate')((Z_mm, b2)) 
+    
+    # Z_mm = tf.math.pow(10, radar_data/10)
+    # Z_mm = tf.math.divide_no_nan(Z_mm, a2) 
+    # r = tf.math.pow(Z_mm, 1/b2)
+    
+    # Define outer model 
+    model = keras.Model(inputs=[mesonet_data_outer, radar_data], outputs=r, name='ZR_Model')
+    
+    
+    # Compile the model 
+    opt = keras.optimizers.Adam(learning_rate=args.lr)
+    model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()])  
+    
+    return model
+  
     
 
 def execute_exp(args):
 
-    print('Test for wandb')
+    print('Test for saving model image into wandb')
 
     # Load the data 
     rainy_days = load_data(args) 
@@ -157,7 +219,12 @@ def execute_exp(args):
     print(X_train.shape, y_train.shape, X_valid.shape, y_valid.shape, X_test.shape, y_test.shape)
     
     # Build model    
-    # model = build_model(args, X_train.shape[1]) 
+    model = build_model(args, X_train.shape[1])
+    
+    # Plot model 
+    print(model.summary())
+    keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=True) 
+    wandb.log({'model_graph': wandb.Image('model_plot.png')})
     
     return None     
 
@@ -186,7 +253,7 @@ if __name__ == "__main__":
                dir='/scratch/vishnupk/wandb', 
                config=args,
                job_type='ZR model',
-               tags=['Setup Test', 'Data Loading']
+               tags=['Setup Test', 'Model']
                )
     
     execute_exp(args)

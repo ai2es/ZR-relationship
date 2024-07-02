@@ -1,3 +1,4 @@
 --year=2021
 --station=VOOR
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
+--lr=0.0001
