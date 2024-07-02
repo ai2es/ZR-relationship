@@ -155,8 +155,8 @@ def build_model(args, input_shape):
     x = keras.layers.BatchNormalization()(x) 
     
     # output layers for inner model 
-    inner_a = keras.layers.Dense(1, activation='elu', name='parameter A')(x)
-    inner_b = keras.layers.Dense(1, activation='sigmoid', name='parameter B')(x) 
+    inner_a = keras.layers.Dense(1, activation='elu', name='parameter_A')(x)
+    inner_b = keras.layers.Dense(1, activation='sigmoid', name='parameter_B')(x) 
     
     # Adjustment to inner layer 
     
@@ -168,9 +168,9 @@ def build_model(args, input_shape):
     
     # Edit the model for setting A and B as constants 
     if args.a is not None:
-        inner_a = keras.layers.Lambda(lambda x: args.a, name='parameter A')(inner_a) 
-    if args.b is not None: 
-        inner_b = keras.layers.Lambda(lambda x: args.b, name='parameter B')(inner_b)  
+        inner_a = keras.layers.Lambda(lambda x: (x*0) + args.a, output_shape=(1,), name='Constant_A')(inner_a) 
+    if args.b is not None:   
+        inner_b = keras.layers.Lambda(lambda x: (x*0) + args.b, output_shape=(1,), name='Constant_B')(inner_b)  
      
     
     inner_model = keras.Model(inputs=mesonet_data_inner, outputs=[inner_a,inner_b], name = 'Inner_Model')
@@ -180,8 +180,8 @@ def build_model(args, input_shape):
     
     # Compute the ZR relationship using the formula
     
-    Z_mm = keras.layers.Lambda(lambda x: tf.math.pow(10, x/10),output_shape=(1,), name='Z_mm')(radar_data)
-    Z_mm = keras.layers.Lambda(lambda x: tf.math.divide_no_nan(x[0], x[1]),output_shape=(1,), name='Z over a')((Z_mm, a2))
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.pow(10.0, x/10.0),output_shape=(1,), name='Z_mm')(radar_data)
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.divide_no_nan(x[0], x[1]),output_shape=(1,), name='Z_over_a')((Z_mm, a2))
     r = keras.layers.Lambda(lambda x: tf.math.pow(x[0], 1/x[1]), output_shape=(1,), name='precip_rate')((Z_mm, b2)) 
     
     # Z_mm = tf.math.pow(10, radar_data/10)
@@ -194,15 +194,18 @@ def build_model(args, input_shape):
     
     # Compile the model 
     opt = keras.optimizers.Adam(learning_rate=args.lr)
-    model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()])  
+    # output_layers = [inner_a, inner_b, a2, b2, r] 
+    model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+    # model.metrics_names+=output_layers
+    # model.metrics_tensors+=[layer.outputs for layer in output_layers ] 
     
-    return model
+    return inner_model, model
   
     
 
 def execute_exp(args):
 
-    print('Test for saving model image into wandb')
+    print('Test for saving parameter a and b into wandb')
 
     # Load the data 
     rainy_days = load_data(args) 
@@ -214,17 +217,36 @@ def execute_exp(args):
     filtered_data = filter_data(rainy_days)
     
     # Split the data into training, validation and testing data 
-    X_train,y_train,X_valid, y_valid, X_test, y_test = split_data(rainy_days,val_size=0.2, test_size=0.2)  
+    X_train,y_train,X_valid, y_valid, X_test, y_test = split_data(filtered_data,val_size=0.2, test_size=0.2)  
     print('Data has been split into training, validation and testing data with following shapes:')
     print(X_train.shape, y_train.shape, X_valid.shape, y_valid.shape, X_test.shape, y_test.shape)
     
     # Build model    
-    model = build_model(args, X_train.shape[1])
+    inner_model, model = build_model(args, X_train.shape[1])
     
     # Plot model 
     print(model.summary())
-    keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=True) 
+    keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False) 
     wandb.log({'model_graph': wandb.Image('model_plot.png')})
+    
+    # train the model 
+    history = model.fit([X_train.iloc[:,:-1], X_train.iloc[:,-1]], y_train,
+                        epochs=1000,
+                        verbose=0,
+                        # steps_per_epoch=100,
+                        # batch_size=32,
+                        validation_data=([X_valid.iloc[:,:-1], X_valid.iloc[:,-1]], y_valid),
+                        callbacks=[keras.callbacks.EarlyStopping(patience=50, restore_best_weights=True),
+                                   wandb.keras.WandbMetricsLogger(), 
+                                   #wandb.keras.WandbCallback(monitor='val_loss', mode='min', save_model=True)
+                                   ])     
+    # Evaluate the model 
+    model.evaluate([X_test.iloc[:,:-1], X_test.iloc[:,-1]], y_test) 
+    
+    # get a and b 
+    a,b = inner_model.predict(np.ones_like(X_test.iloc[:,:-1]))
+    print(a,b)
+    wandb.log({'a': a, 'b': b})
     
     return None     
 
