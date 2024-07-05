@@ -19,6 +19,9 @@ def create_parser():
     parser.add_argument('--station', type=str, default='VOOR', help='Station name')
     parser.add_argument('--data_path', type=str, default='/home/vishnupk/ai2es/vishnupk/dataset/', help='Set the path to where data is saved')
     
+    # Experiment Parameters
+    parser.add_argument('--nogo', action='store_true', help='Set to True to skip the experiment')
+    
     # ZR model arguments 
     # parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
     # parser.add_argument('--set_b', type=bool, default=False, help='Set B to be a constant for ZR model') 
@@ -27,9 +30,12 @@ def create_parser():
     
     # Model Parameters 
     parser.add_argument('--lr', type=float, default=0.0001, help='Learning rate for the model')
+    parser.add_argument('--lr_decay', type=float, default=0.01, help='Learning rate decay for the model')
+    parser.add_argument('--activation', type=str, default='elu', help='Activation function for the intermediate steps of the model')
+    parser.add_argument('--a_activation', type=str, default='elu', help='Activation function for the output layer of the model')
+    parser.add_argument('--b_activation', type=str, default='sigmoid', help='Activation function for the output layer of the model')
     
     return parser.parse_args()
-
 
 def check_args(args):
     
@@ -136,6 +142,9 @@ def split_data(X, test_size=0.2, val_size=None):
 
         return X_train, y_train, X_test, y_test 
 
+def adapt_learning_rate(args, epoch):
+    return (1/(1 + args.lr_decay * epoch)) * args.lr 
+
 def build_model(args, input_shape):
     
     # Define the model 
@@ -147,24 +156,28 @@ def build_model(args, input_shape):
     radar_data = keras.Input(shape=(1,), name='radar_data')
     
     # Dense Layers 
-    x = keras.layers.Dense(64, activation='elu')(mesonet_data_inner)
+    x = keras.layers.Dense(64, activation=args.activation)(mesonet_data_inner)
     x = keras.layers.BatchNormalization()(x)  
-    x = keras.layers.Dense(32, activation='elu')(x)
+    x = keras.layers.Dense(32, activation=args.activation)(x)
     x = keras.layers.BatchNormalization()(x) 
-    x = keras.layers.Dense(16, activation='elu')(x) 
+    x = keras.layers.Dense(16, activation=args.activation)(x) 
     x = keras.layers.BatchNormalization()(x) 
     
     # output layers for inner model 
-    inner_a = keras.layers.Dense(1, activation='elu', name='parameter_A')(x)
-    inner_b = keras.layers.Dense(1, activation='sigmoid', name='parameter_B')(x) 
+    inner_a = keras.layers.Dense(1, activation=args.a_activation, name='parameter_A')(x)
+    inner_b = keras.layers.Dense(1, activation=args.b_activation, name='parameter_B')(x) 
     
     # Adjustment to inner layer 
     
-    # elu + 1 is used to ensure that the value is always positive 
-    inner_a = inner_a + 1 
+    if args.a_activation == 'elu':
+        inner_a = inner_a + 1   # Perform elu + 1 
     
-    # To get b range from 1 to 2 
-    inner_b = inner_b + 1 
+    elif args.a_activation == 'sigmoid': 
+        inner_a = inner_a * 1000  # Perform sigmoid * 1000 
+    
+    if args.b_activation == 'elu' or args.b_activation == 'sigmoid': 
+        inner_b = inner_b + 1  # Perform elu + 1 
+    
     
     # Edit the model for setting A and B as constants 
     if args.a is not None:
@@ -193,7 +206,7 @@ def build_model(args, input_shape):
     
     
     # Compile the model 
-    opt = keras.optimizers.Adam(learning_rate=args.lr)
+    opt = keras.optimizers.Adam()
     # output_layers = [inner_a, inner_b, a2, b2, r] 
     model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
     # model.metrics_names+=output_layers
@@ -201,8 +214,6 @@ def build_model(args, input_shape):
     
     return inner_model, model
   
-    
-
 def execute_exp(args):
 
     print('Test for saving parameter a and b into wandb')
@@ -229,6 +240,8 @@ def execute_exp(args):
     keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False) 
     wandb.log({'model_graph': wandb.Image('model_plot.png')})
     
+    my_lr_scheduler = keras.callbacks.LearningRateScheduler(adapt_learning_rate)
+    
     # train the model 
     history = model.fit([X_train.iloc[:,:-1], X_train.iloc[:,-1]], y_train,
                         epochs=1000,
@@ -237,15 +250,16 @@ def execute_exp(args):
                         # batch_size=32,
                         validation_data=([X_valid.iloc[:,:-1], X_valid.iloc[:,-1]], y_valid),
                         callbacks=[keras.callbacks.EarlyStopping(patience=50, restore_best_weights=True),
-                                   wandb.keras.WandbMetricsLogger(), 
+                                   wandb.keras.WandbMetricsLogger(),
+                                   my_lr_scheduler, 
                                    #wandb.keras.WandbCallback(monitor='val_loss', mode='min', save_model=True)
                                    ])     
     # Evaluate the model 
     model.evaluate([X_test.iloc[:,:-1], X_test.iloc[:,-1]], y_test) 
     
     # get a and b 
-    a,b = inner_model.predict(np.ones_like(X_test.iloc[:,:-1]))
-    print(a,b)
+    a,b = inner_model.predict(X_test.iloc[:,:-1])
+    print(np.mean(a),np.mean(b))
     wandb.log({'a': a, 'b': b})
     
     return None     
@@ -278,10 +292,21 @@ if __name__ == "__main__":
                tags=['Setup Test', 'Model']
                )
     
-    execute_exp(args)
+    # use GPU if available 
     
+    physical_devices = tf.config.experimental.list_physical_devices('GPU') 
+    if physical_devices:
+        print('GPU Available:', tf.config.list_physical_devices('GPU')) 
+        tf.config.experimental.set_memory_growth(physical_devices[0], True) 
+    else:
+        print('No GPU Available...') 
+        
+    # Execute the experiment
     
-    print('Done!') 
+    if not args.nogo: 
+        execute_exp(args)
+        print('Done!') 
+        
     run.finish() 
     
 # end main

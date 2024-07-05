@@ -3,3 +3,6 @@
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
 --lr=0.0001
 --b=1.6
+--activation=elu
+--a_activation=sigmoid
+--b_activation=sigmoid
