@@ -2,6 +2,7 @@ import pandas as pd
 import numpy as np
 import keras
 import tensorflow as tf 
+from tensorflow.python.client import device_lib
 import wandb
 import matplotlib.pyplot as plt 
 import argparse
@@ -21,6 +22,7 @@ def create_parser():
     
     # Experiment Parameters
     parser.add_argument('--nogo', action='store_true', help='Set to True to skip the experiment')
+    parser.add_argument('--test_model', action='store_true', help='Set to True to test the model')
     
     # ZR model arguments 
     # parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
@@ -31,6 +33,7 @@ def create_parser():
     # Model Parameters 
     parser.add_argument('--lr', type=float, default=0.0001, help='Learning rate for the model')
     parser.add_argument('--lr_decay', type=float, default=0.01, help='Learning rate decay for the model')
+    parser.add_argument('--clipnorm', type=float, default=1.0, help='Clipnorm for the model')
     parser.add_argument('--activation', type=str, default='elu', help='Activation function for the intermediate steps of the model')
     parser.add_argument('--a_activation', type=str, default='elu', help='Activation function for the output layer of the model')
     parser.add_argument('--b_activation', type=str, default='sigmoid', help='Activation function for the output layer of the model')
@@ -58,6 +61,24 @@ def check_args(args):
     #     raise ValueError('If set_b is set, b_value should also be set') 
     
     return args 
+
+def build_name(args):
+    '''
+    Build a unique name for the experiment based on the arguments. 
+    '''
+    if args.test_model:
+        name = 'Mesonet_1_' 
+         
+    name+= f'{args.station}_{args.year}'
+    
+    if args.a:
+        name+=f'_a_{args.a}'
+    if args.b:
+        name+=f'_b_{args.b}'
+    
+    name+=f'_{args.activation}_{args.a_activation}_{args.b_activation}_{args.lr}_clip_{args.clipnorm}_decay_{args.lr_decay}'
+    
+    return name
 
 def preprocess_data(rainy_days):
     '''
@@ -142,9 +163,6 @@ def split_data(X, test_size=0.2, val_size=None):
 
         return X_train, y_train, X_test, y_test 
 
-def adapt_learning_rate(args, epoch):
-    return (1/(1 + args.lr_decay * epoch)) * args.lr 
-
 def build_model(args, input_shape):
     
     # Define the model 
@@ -156,12 +174,13 @@ def build_model(args, input_shape):
     radar_data = keras.Input(shape=(1,), name='radar_data')
     
     # Dense Layers 
-    x = keras.layers.Dense(64, activation=args.activation)(mesonet_data_inner)
+    x = keras.layers.Dense(1000, activation=args.activation)(mesonet_data_inner)
     x = keras.layers.BatchNormalization()(x)  
-    x = keras.layers.Dense(32, activation=args.activation)(x)
+    x = keras.layers.Dense(500, activation=args.activation)(x)
     x = keras.layers.BatchNormalization()(x) 
-    x = keras.layers.Dense(16, activation=args.activation)(x) 
+    x = keras.layers.Dense(250, activation=args.activation)(x) 
     x = keras.layers.BatchNormalization()(x) 
+    x = keras.layers.Dense(8, activation=args.activation)(x) 
     
     # output layers for inner model 
     inner_a = keras.layers.Dense(1, activation=args.a_activation, name='parameter_A')(x)
@@ -204,9 +223,15 @@ def build_model(args, input_shape):
     # Define outer model 
     model = keras.Model(inputs=[mesonet_data_outer, radar_data], outputs=r, name='ZR_Model')
     
+    # Learning rate scheduler 
+    learning_rate_schedule = tf.keras.optimizers.schedules.ExponentialDecay(
+    initial_learning_rate=args.lr,
+    decay_steps=1000,
+    decay_rate=args.lr_decay,
+    )
     
     # Compile the model 
-    opt = keras.optimizers.Adam()
+    opt = keras.optimizers.Adam(learning_rate = learning_rate_schedule, clipnorm=args.clipnorm)
     # output_layers = [inner_a, inner_b, a2, b2, r] 
     model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
     # model.metrics_names+=output_layers
@@ -214,9 +239,117 @@ def build_model(args, input_shape):
     
     return inner_model, model
   
+def build_test_model(args, input_shape):
+    
+    '''
+    This is a function to build models with all mwsonet inputs as 1. 
+    This function will help us created a ZR relationship only using the composite reflectivity. 
+    
+    Create the baseline model
+    '''
+    
+    # Input Layers  
+    mesonet_data_inner = keras.Input(shape=(input_shape - 1,), name='mesonet_data inner')
+    mesonet_data_outer = keras.Input(shape=(input_shape - 1,), name='mesonet_data outer') 
+    radar_data = keras.Input(shape=(1,), name='radar_data')
+    
+    # Set all the inputs to 1. 
+    x =  keras.layers.Lambda(lambda x: (x*0) + 1, name='Set_in_to_1')(mesonet_data_inner)
+    
+    # Learnable parameters 
+    x = keras.layers.Dense(32, activation=args.activation)(x) 
+    
+    # output layers for inner model 
+    inner_a = keras.layers.Dense(1, activation=args.a_activation, name='parameter_A')(x)
+    inner_b = keras.layers.Dense(1, activation=args.b_activation, name='parameter_B')(x) 
+    
+    # Adjustment to inner layer 
+    
+    if args.a_activation == 'elu':
+        inner_a = inner_a + 1   # Perform elu + 1 
+    
+    elif args.a_activation == 'sigmoid': 
+        inner_a = inner_a * 1000  # Perform sigmoid * 1000 
+    
+    if args.b_activation == 'elu' or args.b_activation == 'sigmoid': 
+        inner_b = inner_b + 1  # Perform elu + 1 
+    
+    
+    # Edit the model for setting A and B as constants 
+    if args.a is not None:
+        inner_a = keras.layers.Lambda(lambda x: (x*0) + args.a, output_shape=(1,), name='Constant_A')(inner_a) 
+    if args.b is not None:   
+        inner_b = keras.layers.Lambda(lambda x: (x*0) + args.b, output_shape=(1,), name='Constant_B')(inner_b)  
+     
+    
+    inner_model = keras.Model(inputs=mesonet_data_inner, outputs=[inner_a,inner_b], name = 'Inner_Model')
+    
+    # Define Outer model 
+    a2, b2 = inner_model(mesonet_data_outer) 
+    
+    # Compute the ZR relationship using the formula
+    
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.pow(10.0, x/10.0),output_shape=(1,), name='Z_mm')(radar_data)
+    Z_mm = keras.layers.Lambda(lambda x: tf.math.divide_no_nan(x[0], x[1]),output_shape=(1,), name='Z_over_a')((Z_mm, a2))
+    r = keras.layers.Lambda(lambda x: tf.math.pow(x[0], 1/x[1]), output_shape=(1,), name='precip_rate')((Z_mm, b2)) 
+    
+    # Define outer model 
+    model = keras.Model(inputs=[mesonet_data_outer, radar_data], outputs=r, name='ZR_Model')
+    
+    # Learning rate scheduler 
+    learning_rate_schedule = tf.keras.optimizers.schedules.ExponentialDecay(
+    initial_learning_rate=args.lr,
+    decay_steps=1000,
+    decay_rate=args.lr_decay,
+    )
+    
+    # Compile the model 
+    opt = keras.optimizers.Adam(learning_rate = learning_rate_schedule, clipnorm=args.clipnorm)
+    # output_layers = [inner_a, inner_b, a2, b2, r] 
+    model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+    # model.metrics_names+=output_layers
+    # model.metrics_tensors+=[layer.outputs for layer in output_layers ] 
+    
+    return inner_model, model
+
+def create_rainfall_rate_plot(sampled_df):
+    x_axis = np.linspace(0, len(sampled_df), len(sampled_df))
+    plt.figure(figsize=(10,5))
+    plt.title('Rainfall Rate Comparison') 
+    plt.scatter(x_axis, sampled_df['marshall_palmer'], c='g', label='Marshall Palmer', alpha=0.5, s = 5, marker='+')
+    plt.scatter(x_axis, sampled_df['summer_deep_convection'], c='b', label='Summer Deep Convection', alpha=0.5, s=5, marker='+') 
+    plt.scatter(x_axis, sampled_df['actual'], c='r', label='Actual', s =10, marker='o') 
+    plt.scatter(x_axis, sampled_df['model_output'], c='purple', label='Model Output', alpha=0.5, s = 7, marker='x')
+    plt.xlabel('Samples')
+    plt.ylabel('Rainfall Rate (mm/hr)')
+    plt.legend()
+    wandb.log({"Rainfall Rate Comparision": wandb.Image(plt)})
+
+    return None 
+    
+def  Z_to_R(radar_data_input, a, b):
+    return (10 ** (radar_data_input/10) / a) ** (1/b)
+
+def create_ZR_plot(a,b):
+    
+    Z = np.linspace(0, 25, 100) 
+    model_out = Z_to_R(Z, a, b) 
+    mp = Z_to_R(Z, 200, 1.6) 
+    sdc = Z_to_R(Z, 300, 1.4) 
+    plt.figure(figsize=(10,5))
+    plt.title('ZR Relationship') 
+    plt.plot(Z, model_out, c='purple', label='Model Output') 
+    plt.plot(Z, mp, c='g', label='Marshall Palmer') 
+    plt.plot(Z, sdc, c='b', label='Summer Deep Convection') 
+    plt.xlabel('Reflectivity (dBZ)') 
+    plt.ylabel('Rainfall Rate (mm/hr)') 
+    plt.legend() 
+    wandb.log({"ZR Relationship": wandb.Image(plt)}) 
+    return None 
+
 def execute_exp(args):
 
-    print('Test for saving parameter a and b into wandb')
+    # print('Test for saving parameter a and b into wandb')
 
     # Load the data 
     rainy_days = load_data(args) 
@@ -233,34 +366,71 @@ def execute_exp(args):
     print(X_train.shape, y_train.shape, X_valid.shape, y_valid.shape, X_test.shape, y_test.shape)
     
     # Build model    
-    inner_model, model = build_model(args, X_train.shape[1])
+    if args.test_model:
+        print('Building a test model with all mesonet inputs set to 1.')
+        print('...')
+        inner_model, model = build_test_model(args, X_train.shape[1])
+        
+    else: 
+        inner_model, model = build_model(args, X_train.shape[1])
     
     # Plot model 
     print(model.summary())
     keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False) 
-    wandb.log({'model_graph': wandb.Image('model_plot.png')})
+    keras.utils.plot_model(inner_model,to_file='inner_model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False)
     
-    my_lr_scheduler = keras.callbacks.LearningRateScheduler(adapt_learning_rate)
+    # Log the models to Wandb 
+    wandb.log({'model_graph': wandb.Image('model_plot.png')})
+    wandb.log({'inner_model_graph': wandb.Image('inner_model_plot.png')})
     
     # train the model 
     history = model.fit([X_train.iloc[:,:-1], X_train.iloc[:,-1]], y_train,
-                        epochs=1000,
+                        epochs=10000,
                         verbose=0,
                         # steps_per_epoch=100,
                         # batch_size=32,
                         validation_data=([X_valid.iloc[:,:-1], X_valid.iloc[:,-1]], y_valid),
-                        callbacks=[keras.callbacks.EarlyStopping(patience=50, restore_best_weights=True),
+                        callbacks=[keras.callbacks.EarlyStopping(patience=200, restore_best_weights=True),
                                    wandb.keras.WandbMetricsLogger(),
-                                   my_lr_scheduler, 
                                    #wandb.keras.WandbCallback(monitor='val_loss', mode='min', save_model=True)
                                    ])     
-    # Evaluate the model 
-    model.evaluate([X_test.iloc[:,:-1], X_test.iloc[:,-1]], y_test) 
     
     # get a and b 
     a,b = inner_model.predict(X_test.iloc[:,:-1])
-    print(np.mean(a),np.mean(b))
-    wandb.log({'a': a, 'b': b})
+    print(f'a: {np.mean(a)} , b: {np.mean(b)}')
+
+    wandb.log({'a': np.mean(a), 'b': np.mean(b)})
+    
+    
+    print('Data has been evaluated')
+    
+    train_eval = model.evaluate([X_train.iloc[:,:-1], X_train.iloc[:,-1]], y_train) 
+    val_eval = model.evaluate([X_valid.iloc[:,:-1], X_valid.iloc[:,-1]], y_valid) 
+    test_eval = model.evaluate([X_test.iloc[:,:-1], X_test.iloc[:,-1]], y_test) 
+    
+    wandb.log({'Train RMSE': train_eval[1], 'Val RMSE': val_eval[1], 'Test RMSE': test_eval[1]})
+    
+    print('Training Evaluation')
+    print(train_eval)
+    
+    print('Validation Evaluation')
+    print(val_eval)
+    
+    print('Test Evaluation') 
+    print(test_eval)
+    
+    # plot the a,b values against the marshall palmer and summer deep convection model 
+    
+    # Create Marshall palmer and summer deep convection model outputs 
+    mp = Z_to_R(X_test.iloc[:,-1], 200, 1.6)
+    sdc = Z_to_R(X_test.iloc[:,-1], 300, 1.4) 
+    test_ab = Z_to_R(X_test.iloc[:,-1], np.mean(a), np.mean(b))
+    
+    df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test*12 ,'model_output': test_ab})  
+    
+    create_rainfall_rate_plot(df.sample(50)) 
+    
+    create_ZR_plot(np.mean(a), np.mean(b))
     
     return None     
 
@@ -278,11 +448,14 @@ if __name__ == "__main__":
     # Check the arguments 
     args = check_args(args) 
     
+    # Experiment Name build 
+    
+    
     # Initialize wandb 
     
     # Need to add more model parameters for a unique name  
     # run_name = f'{args.station}_{args.year}' 
-    run_name = 'Setup Test'
+    run_name = build_name(args)
     run = wandb.init(project='ZR', 
                entity='ai2es',
                name=run_name, 
@@ -293,6 +466,8 @@ if __name__ == "__main__":
                )
     
     # use GPU if available 
+    
+    print(device_lib.list_local_devices())
     
     physical_devices = tf.config.experimental.list_physical_devices('GPU') 
     if physical_devices:

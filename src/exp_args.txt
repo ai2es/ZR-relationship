@@ -2,7 +2,9 @@
 --station=VOOR
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
 --lr=0.0001
---b=1.6
+--lr_decay=0.96
 --activation=elu
 --a_activation=sigmoid
 --b_activation=sigmoid
+--clipnorm=1.0
+--test_model
