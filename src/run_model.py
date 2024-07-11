@@ -73,8 +73,8 @@ def build_name(args):
          
     name+= f'{args.station}_{args.year}'
     
-    if args.ZR_model:
-        name+= '_ZR_Model' 
+    if not args.ZR_model:
+        name+= '_NN' 
     if args.a:
         name+=f'_a_{args.a}'
     if args.b:
@@ -83,6 +83,30 @@ def build_name(args):
     name+=f'_{args.activation}_{args.a_activation}_{args.b_activation}_{args.lr}_clip_{args.clipnorm}_decay_{args.lr_decay}'
     
     return name
+
+def build_tags(args):
+    '''
+    Build tags for the experiment based on the arguments. 
+    '''
+    tags = []
+
+    # Test Model with all mesonet inputs set to 1. 
+    if args.test_model:
+        tags.append('Test_Model')
+
+    # ZR Model that includes the ZR formula else, it is a Neural Network model 
+    if args.ZR_model:
+        tags.append('ZR_Model')
+    else:
+        tags.append('NN_Model')
+
+    # If setting constants for A and B add the tags 
+    if args.a:
+        tags.append('Constant_A')
+    if args.b:
+        tags.append('Constant_B')
+    
+    return tags
 
 def preprocess_data(rainy_days):
     '''
@@ -105,7 +129,7 @@ def preprocess_data(rainy_days):
     # Compute the precip rate in mm/hr 
     rainy_days['precip_rate'] = rainy_days['precip_rate'] * 12 # Convert to mm/hr 
 
-    return rainy_days
+    return rainy_days 
 
 def load_data(args): 
     '''
@@ -130,6 +154,18 @@ def filter_data(rainy_days):
     # Drop the columns from the data. 
     x_features = x_features.drop(['station', 'lat', 'lon', 'precip',
                                   'precip_max_intensity', 'precip_total', 'reflectivity'])
+     
+    return rainy_days[x_features]
+
+def filter_nn_data(rainy_days):
+    '''
+    Filter the data to remove the columns that are not needed for training. 
+    '''
+    x_features = rainy_days.columns
+    
+    # Drop the columns from the data. 
+    x_features = x_features.drop(['station', 'lat', 'lon', 'precip',
+                                  'precip_max_intensity', 'precip_total'])
      
     return rainy_days[x_features]
 
@@ -369,12 +405,12 @@ def build_model(args, input_shape):
     
     # Dense Layers 
     x = keras.layers.Dense(1000, activation=args.activation)(mesonet_data_inner)
-    x = keras.layers.BatchNormalization()(x)  
-    x = keras.layers.Dense(500, activation=args.activation)(x)
-    x = keras.layers.BatchNormalization()(x) 
-    x = keras.layers.Dense(250, activation=args.activation)(x) 
-    x = keras.layers.BatchNormalization()(x) 
-    x = keras.layers.Dense(8, activation=args.activation)(x) 
+    # x = keras.layers.BatchNormalization()(x)  
+    # x = keras.layers.Dense(500, activation=args.activation)(x)
+    # x = keras.layers.BatchNormalization()(x) 
+    # x = keras.layers.Dense(250, activation=args.activation)(x) 
+    # x = keras.layers.BatchNormalization()(x) 
+    # x = keras.layers.Dense(8, activation=args.activation)(x) 
     
     #output layers for inner model 
     inner_a = keras.layers.Dense(1, activation=args.a_activation, name='parameter_A')(x)
@@ -403,7 +439,7 @@ def build_model(args, input_shape):
     x_outer = keras.layers.BatchNormalization()(x_outer) 
     x_outer = keras.layers.Dense(250, activation=args.activation)(x_outer) 
     
-    r = keras.layers.Dense(1, activation='linear', name='precip_rate')(x_outer)
+    r = keras.layers.Dense(1, activation=args.activation, name='precip_rate')(x_outer)
     
     model = keras.Model(inputs=[mesonet_data_outer, radar_data], outputs=r, name='Rainfall_Model') 
     
@@ -423,7 +459,7 @@ def build_model(args, input_shape):
     
     return inner_model, model 
 
-def execute_exp(args):
+def execute_ZR(args):
 
     # print('Test for saving parameter a and b into wandb')
 
@@ -442,20 +478,16 @@ def execute_exp(args):
     print(X_train.shape, y_train.shape, X_valid.shape, y_valid.shape, X_test.shape, y_test.shape)
     
     # Build model    
-    
-    if args.ZR_model:
-        if args.test_model:
-            print('Building a test model with all mesonet inputs set to 1.')
-            print('...')
-            inner_model, model = build_test_model(args, X_train.shape[1])
-            
-        else: 
-            inner_model, model = build_ZR_model(args, X_train.shape[1])
-    
-    else:
-        print('Building a Model without using the ZR relationship Formula.')
+ 
+    if args.test_model:
+        print('Building a test model with all mesonet inputs set to 1.')
         print('...')
-        inner_model, model = build_model(args, X_train.shape[1])
+        inner_model, model = build_test_model(args, X_train.shape[1])
+        
+    else: 
+        inner_model, model = build_ZR_model(args, X_train.shape[1])
+    
+
         
     # Plot model 
     print(model.summary())
@@ -507,11 +539,11 @@ def execute_exp(args):
     # Create Marshall palmer and summer deep convection model outputs 
     mp = Z_to_R(X_test.iloc[:,-1], 200, 1.6)
     sdc = Z_to_R(X_test.iloc[:,-1], 300, 1.4) 
-    test_ab = Z_to_R(X_test.iloc[:,-1], np.mean(a), np.mean(b))
+    test_ab = model.predict([X_test.iloc[:,:-1], X_test.iloc[:,-1]])
     
     df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test ,'model_output': test_ab})  
     
-    create_rainfall_rate_plot(df.sample(50)) 
+    create_rainfall_rate_plot(df.sample(100, random_state=42)) 
     
     create_ZR_plot(np.mean(a), np.mean(b))
     
@@ -524,6 +556,129 @@ def execute_exp(args):
     print(f'Summer Deep Convection RMSE: {sdc_rmse}') 
     
     return None     
+
+def build_nn_model(args, input_shape):
+        
+        # Input Layers  
+        input_layer = keras.Input(shape=(input_shape,), name='input_layer')
+
+        # Dense Layers
+        x = keras.layers.Dense(32, activation=args.activation)(input_layer)
+        x = keras.layers.BatchNormalization()(x)
+        x = keras.layers.Dense(16, activation=args.activation)(x)
+        x = keras.layers.BatchNormalization()(x)
+        x = keras.layers.Dense(8, activation=args.activation)(x) 
+
+        # Output Layer 
+        r = keras.layers.Dense(1, activation=args.activation, name='precip_rate')(x)
+        r = r+1 # Add 1 to the output to make it positive (elu + 1) 
+
+        
+        model = keras.Model(inputs=input_layer, outputs=r, name='Rainfall_Model') 
+        
+        # Learning rate
+
+        learning_rate_schedule = tf.keras.optimizers.schedules.ExponentialDecay(
+                                                    initial_learning_rate=args.lr,
+                                                    decay_steps=1000,
+                                                    decay_rate=args.lr_decay,
+                                                    )
+        
+        # Compile the model 
+        opt = keras.optimizers.Adam(learning_rate = learning_rate_schedule, clipnorm=args.clipnorm) 
+        
+        model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+
+        return model 
+
+def execute_nn(args):
+    '''
+    Execute the experiment for the given arguments.
+    '''
+    
+    # Load the data
+    rainy_days = load_data(args)
+
+    # Preprocess the data
+    rainy_days = preprocess_data(rainy_days)
+
+    # Drop the columns that are not needed for training
+    filtered_data = filter_data(rainy_days)
+
+    # Split the data into training, validation and testing data
+    X_train, y_train, X_valid, y_valid, X_test, y_test = split_data(filtered_data, val_size=0.2, test_size=0.2)
+
+    print('Data has been split into training, validation and testing data with following shapes:')
+
+    print(X_train.shape, y_train.shape, X_valid.shape, y_valid.shape, X_test.shape, y_test.shape)
+
+    # Build model
+
+    model = build_nn_model(args, X_train.shape[1])
+
+    # Plot model
+
+    print(model.summary())
+
+    keras.utils.plot_model(model, to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False)
+
+    # Log the models to Wandb
+
+    wandb.log({'model_graph': wandb.Image('model_plot.png')})
+
+    # train the model
+
+    history = model.fit(X_train, y_train,
+                        epochs=10000,
+                        verbose=0,
+                        # steps_per_epoch=100,
+                        # batch_size=32,
+                        validation_data=(X_valid, y_valid),
+                        callbacks=[keras.callbacks.EarlyStopping(patience=50, restore_best_weights=True),
+                                   wandb.keras.WandbMetricsLogger(),
+                                   # wandb.keras.WandbCallback(monitor='val_loss', mode='min', save_model=True)
+                                   ])
+
+    print('Data has been evaluated')
+
+    train_eval = model.evaluate(X_train, y_train)
+    val_eval = model.evaluate(X_valid, y_valid)
+    test_eval = model.evaluate(X_test, y_test)
+
+    wandb.log({'Train RMSE': train_eval[1], 'Val RMSE': val_eval[1], 'Test RMSE': test_eval[1]})
+    
+    print('Training Evaluation')
+    print(train_eval)
+
+    print('Validation Evaluation')
+    print(val_eval)
+
+    print('Test Evaluation')
+    print(test_eval)
+
+    # plot the a,b values against the marshall palmer and summer deep convection model 
+    
+    # Create Marshall palmer and summer deep convection model outputs 
+    mp = Z_to_R(X_test.iloc[:,-1], 200, 1.6)
+    sdc = Z_to_R(X_test.iloc[:,-1], 300, 1.4) 
+    test_ab = model.predict(X_test)
+    test_ab = np.squeeze(test_ab)
+    print(test_ab.shape)
+
+    df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test ,'model_output': test_ab})  
+    
+    create_rainfall_rate_plot(df.sample(100, random_state=42)) 
+    
+    mp_rmse = np.sqrt(np.mean((mp - y_test)**2)) 
+    sdc_rmse = np.sqrt(np.mean((sdc - y_test)**2)) 
+    
+    wandb.log({'Marshall Palmer RMSE': mp_rmse, 'Summer Deep Convection RMSE': sdc_rmse}) 
+    
+    print(f'Marshall Palmer RMSE: {mp_rmse}') 
+    print(f'Summer Deep Convection RMSE: {sdc_rmse}') 
+    
+
+    return None
 
 if __name__ == "__main__":
     '''
@@ -547,13 +702,15 @@ if __name__ == "__main__":
     # Need to add more model parameters for a unique name  
     # run_name = f'{args.station}_{args.year}' 
     run_name = build_name(args)
+    tag_list = build_tags(args)
+    
     run = wandb.init(project='ZR', 
                entity='ai2es',
                name=run_name, 
                dir='/scratch/vishnupk/wandb', 
                config=args,
                job_type='ZR model',
-               tags=['Model']
+               tags=tag_list
                )
     
     # use GPU if available 
@@ -569,8 +726,15 @@ if __name__ == "__main__":
         
     # Execute the experiment
     
-    if not args.nogo: 
-        execute_exp(args)
+    if not args.nogo:
+
+        if args.ZR_model:
+            print('Executing ZR Model')
+            execute_ZR(args)
+        else:
+            print('Executing Neural Network Model')
+            execute_nn(args)
+        
         print('Done!') 
         
     run.finish() 

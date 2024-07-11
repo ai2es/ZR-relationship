@@ -1,9 +1,9 @@
 --year=2021
 --station=VOOR
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
---lr=0.001
+--lr=0.0001
 --lr_decay=0.96
 --activation=elu
 --a_activation=elu
 --b_activation=sigmoid
---clipnorm=0.0001
+--clipnorm=0.001
