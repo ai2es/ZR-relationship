@@ -93,8 +93,9 @@ def build_model(args, input_shape):
 
 
     # Define the output layer 
-    r = keras.layers.Dense(1, activation=args.activation, name='output')(x)
-
+    x = keras.layers.Dense(1, activation=args.activation, name='output')(x)
+    r = x + 1
+    
     model = keras.models.Model(inputs= input, outputs=r)
 
     # Learning rate scheduler 
