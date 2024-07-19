@@ -108,6 +108,14 @@ def build_tags(args):
     
     return tags
 
+def create_plotly_scatter_plots(df, args):
+    
+    data =[[x,y] for (x,y) in zip(df['actual'], df['model_output'])]
+    table = wandb.Table(data=data, columns = ['Actual', 'Model Output'])
+    wandb.log({'scatter_plot': wandb.plot.scatter(table, 'Actual', 'Model Output')})
+
+    return None 
+
 def preprocess_data(rainy_days):
     '''
 
