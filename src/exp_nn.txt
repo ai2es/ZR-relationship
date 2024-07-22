@@ -7,3 +7,4 @@
 --a_activation=elu
 --b_activation=sigmoid
 --clipnorm=0.0001
+--weighted

@@ -24,7 +24,8 @@ def create_parser():
     parser.add_argument('--nogo', action='store_true', help='Set to True to skip the experiment')
     parser.add_argument('--test_model', action='store_true', help='Set to True to test the model')
     parser.add_argument('--ZR_model', action='store_true', help='Set to True to use the ZR model')
-    
+    parser.add_argument('--weighted', action='store_true', help='Set to True to use weighted loss')
+
     # ZR model arguments 
     # parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
     # parser.add_argument('--set_b', type=bool, default=False, help='Set B to be a constant for ZR model') 
@@ -386,6 +387,25 @@ def create_rainfall_rate_plot(sampled_df):
     
 def  Z_to_R(radar_data_input, a, b):
     return (10 ** (radar_data_input/10) / a) ** (1/b)
+
+def build_weighted_examples(y):
+    '''
+    This function will build the weighted examples for the model.
+    The aim is to create a high weight for the examples where the rainfall rate is high and low weight for the examples where the rainfall rate is low. 
+
+    We will be using a set rainfall rate as a max to assign these weights. As the max rainfall rate in the dataset is 100 mm/hr, we will use this as the max. 
+
+    '''
+
+    max_rainfall = 100.0 
+    weights = np.zeros(y.shape) 
+
+    weights = 1 - ((max_rainfall - y)/max_rainfall)
+
+    # In rare case (think flooding) where the rainfall rate is more than 100 mm/hr, we will assign a weight of 1.0 
+    weights[y > max_rainfall] = 1.0 
+
+    return weights 
 
 def create_ZR_plot(a,b):
     

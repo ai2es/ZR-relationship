@@ -9,6 +9,7 @@ from tensorflow.python.client import device_lib
 import wandb
 import matplotlib.pyplot as plt 
 from run_model import create_parser, check_args, build_name, build_tags, load_data, split_data, Z_to_R, create_rainfall_rate_plot, create_plotly_scatter_plots
+from run_model import build_weighted_examples
 import tensorflow as tf
 import plotly.express as px 
 
@@ -148,18 +149,27 @@ def execute_nn(args):
     # Log the models to Wandb 
     wandb.log({'model_graph': wandb.Image('model_plot.png')})
     # wandb.log({'inner_model_graph': wandb.Image('inner_model_plot.png')})
+    if args.weighted:
+        print('\n')
+        print('Running with weighted examples...')
 
+        weights = build_weighted_examples(y_train) 
+    
+    else: 
+        weights = np.ones(y_train.shape[0])
+        weights = weights/weights.sum() # Equal weights for all examples 
 
     history = model.fit(X_train, y_train,
                         epochs=10000,
-                        verbose=1,
+                        verbose=0,
+                        sample_weight=weights,  
                         # steps_per_epoch=100,
                         # batch_size=32,
                         validation_data=(X_valid, y_valid),
                         callbacks=[keras.callbacks.EarlyStopping(patience=200, restore_best_weights=True),
                                    wandb.keras.WandbMetricsLogger(),
                                    wandb.keras.WandbModelCheckpoint(filepath='/scratch/vishnupk/wandb/models/nn_model_{epoch:02d}_{val_loss:.2f}.keras',
-                                                                    monitor='val_loss', verbose=0, mode='min', save_best_only=True)
+                                                                    monitor='val_loss', verbose=0, mode='min', save_best_only=False)
                                    ])     
 
     print('Data has been evaluated')
@@ -190,7 +200,7 @@ def execute_nn(args):
 
     df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test ,'model_output': test_ab})  
     
-    create_rainfall_rate_plot(df.sample(100, random_state=42))
+    create_rainfall_rate_plot(df.sample(100))
     create_plotly_scatter_plots(df, args) 
     
     # my_table = wandb.Table(dataframe=df)
