@@ -81,6 +81,9 @@ def build_name(args):
     if args.b:
         name+=f'_b_{args.b}'
     
+    if args.weighted:
+        name+= '_weighted' 
+
     name+=f'_{args.activation}_{args.a_activation}_{args.b_activation}_{args.lr}_clip_{args.clipnorm}_decay_{args.lr_decay}'
     
     return name
@@ -106,6 +109,8 @@ def build_tags(args):
         tags.append('Constant_A')
     if args.b:
         tags.append('Constant_B')
+    if args.weighted:
+        tags.append('Weighted')
     
     return tags
 
@@ -397,7 +402,7 @@ def build_weighted_examples(y):
 
     '''
 
-    max_rainfall = 100.0 
+    max_rainfall = 70.0 
     weights = np.zeros(y.shape) 
 
     weights = 1 - ((max_rainfall - y)/max_rainfall)
