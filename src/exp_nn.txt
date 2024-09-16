@@ -1,5 +1,5 @@
 --year=2021
---station=VOOR
+--station=BRON
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
 --lr=0.0001
 --lr_decay=0.96
