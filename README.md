@@ -1,9 +1,3 @@
-# ai2es-template
-This repository is a template for all code repositories in the AI2ES 
-organization. The purpose of this template is to ensure that all 
-code repositories follow the same general structure and are similarly
-laid out. That way new users can easily find files as needed.
-
 ## Getting Started
 1. Setup a Python installation on the machine you are using. I
    recommend installing [Miniconda](https://docs.conda.io/en/latest/miniconda.html) since
