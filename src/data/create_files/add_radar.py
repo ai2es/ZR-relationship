@@ -4,7 +4,6 @@ import numpy as np
 import os 
 import wandb
 import argparse 
-from multiprocessing import Process, process
 import glob 
 import datetime 
 import pytz
@@ -83,7 +82,7 @@ def execute(file, args):
 if __name__ == '__main__':
     args = create_parser()
     # print(args)
-    
+    print('Initializing wand...')
     run = wandb.init(project='Create_datasets', 
             entity='vishnupk',
             name=f'Add Radar Data_{args.year}', 
@@ -93,7 +92,6 @@ if __name__ == '__main__':
     
     files = glob.glob(f'{args.base_dir}/{args.year}/*.nc')
     
-    process_list = []
     
     for file in files:
         print(file)
