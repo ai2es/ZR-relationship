@@ -9,6 +9,8 @@ import argparse
 import glob 
 import pyart 
 import fsspec
+import warnings 
+warnings.filterwarnings("ignore")
 
 def create_parser():
     
