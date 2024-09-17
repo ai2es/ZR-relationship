@@ -1,6 +1,3 @@
-from html import parser
-from pdb import run
-from arrow import get
 import xarray as xr 
 import pandas as pd 
 import numpy as np 
@@ -10,9 +7,9 @@ import argparse
 from multiprocessing import Process, process
 import glob 
 import datetime 
-import nexradaws 
 import pytz
 import pyart 
+import fsspec
 
 def create_parser():
     
@@ -25,36 +22,29 @@ def create_parser():
     return parser.parse_args()
 
 def get_reflectivity(time, radar, lat, lon):
-    '''
-    This function will get the reflectivity data for the mesonet data. 
-    '''
-    dt1 = datetime.datetime.strptime(str(time), '%Y-%m-%d %H:%M:%S')
-    delta = datetime.timedelta(minutes=30)
-    eastern_timezone = pytz.timezone('UTC')
-    start = eastern_timezone.localize(dt1 - delta)
-    end = eastern_timezone.localize(dt1)
-    awsConn = nexradaws.NexradAwsInterface() 
-    radar_scans = awsConn.get_avail_scans_in_range(start, end, radar)
-
-    if radar_scans[-1].filename[-3:] != 'MDM':
-        radar_scans = radar_scans[-1]
-
-    else :
-        radar_scans = radar_scans[-2]
-        
-    print(radar_scans)
     
-    print('Downloading the radar data...') 
-    print('...')
-    reflectivity = []
-    results = awsConn.download(radar_scans, '/home/vishnupk/ai2es/vishnupk/radar-cache/', keep_aws_folders=True)
-    for count, scan in enumerate(results.iter_success()):
-        radar = scan.open_pyart()
-        radar_ds = pyart.util.columnsect.get_field_location(radar, lat, lon)
-        rf = radar_ds['reflectivity'].data
-        
-       
-    print(rf)
+    import numpy  as np 
+    # Get the radar data
+    fs = fsspec.filesystem("s3", anon=True)
+    
+    # Check if we can get minute precision data first 
+    files = sorted(fs.glob(f"s3://noaa-nexrad-level2/{time.year}/{time.month:02}/{time.day:02}/{radar}/{radar}{time.strftime('%Y%m%d_%H%M')}*_V06"))
+    
+    # if not get hourly data 
+    if files == []:
+        files = sorted(fs.glob(f"s3://noaa-nexrad-level2/{time.year}/{time.month:02}/{time.day:02}/{radar}/{radar}{time.strftime('%Y%m%d_%H')}*_V06"))
+
+    print(files)
+    
+    # Extract the reflectivity data
+    radar = pyart.io.read_nexrad_archive(f's3://{files[0]}')
+    radar_ds = pyart.util.columnsect.get_field_location(radar, lat, lon)
+    rf = radar_ds['reflectivity'].data
+    
+    # Make the length of the reflectivity data 24 if it is less than that 
+    if len(rf) < 24:
+        rf = np.pad(rf, (0, 24-len(rf)), 'constant', constant_values=(0, 0))
+    
     
     return rf
 
@@ -107,12 +97,7 @@ if __name__ == '__main__':
     
     for file in files:
         print(file)
-        p = Process(target=execute, args=(file, args))
-        p.start()
-        process_list.append(p)
-        
-    for p in process_list:
-        p.join()
-        
+        execute(file, args)
+        print('Done for file:', file)
         
         
