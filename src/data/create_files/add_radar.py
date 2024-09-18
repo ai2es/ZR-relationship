@@ -16,9 +16,10 @@ def create_parser():
     
     parser = argparse.ArgumentParser(description='Add radar data to the mesonet data.')
     
-    parser.add_argument('--year', type=str, default = '2016', help='Year to run the model for.')
+    parser.add_argument('--year', type=str, default = '2015', help='Year to run the model for.')
     parser.add_argument('--base_dir', type=str, default = '/home/vishnupk/ai2es/vishnupk/mesonet/stations', help='Base directory for the mesonet data.')
     parser.add_argument('--outputpath', type=str, default = '/home/vishnupk/ai2es/vishnupk/mesonet/radar', help='Output path for the mesonet data.')
+    parser.add_argument('--default_radar', type=str, default = 'noaa-nexrad-level2/2017/01/19/KTYX/KTYX20170119_131418_V06', help='Default radar data file to use.')
     
     return parser.parse_args()
 
@@ -37,7 +38,7 @@ def get_closest_file(files, time):
     
     return file 
 
-def get_reflectivity(time, radar, lat, lon):
+def get_reflectivity_file(time, radar, lat, lon, fs):
     
     import numpy  as np
     import datetime
@@ -46,7 +47,7 @@ def get_reflectivity(time, radar, lat, lon):
     time = datetime.datetime(time.year, time.month, time.day, time.hour, time.minute).replace(tzinfo=datetime.timezone.utc)
     
     # Get the radar data
-    fs = fsspec.filesystem("s3", anon=True)
+    
     
     # Check if we can get minute precision data first 
     files = sorted(fs.glob(f"s3://noaa-nexrad-level2/{time.year}/{time.month:02}/{time.day:02}/{radar}/{radar}{time.strftime('%Y%m%d_%H%M')}*"))
@@ -59,28 +60,34 @@ def get_reflectivity(time, radar, lat, lon):
     # Extract the reflectivity data
     
     # Choose the file that is closest to the time 
-    closest_file = get_closest_file(files, time)
-    print("Printing Closest File ... ")
-    print(closest_file)
-    radar = pyart.io.read_nexrad_archive(f's3://{closest_file}')
-    radar_ds = pyart.util.columnsect.get_field_location(radar, lat, lon)
-    rf = radar_ds['reflectivity'].data
+    try:
+        closest_file = get_closest_file(files, time)
+        args.default_radar = closest_file
+        # print(closest_file)
     
-    # Make the length of the reflectivity data 24 if it is less than that 
-    if len(rf) < 24:
-        rf = np.pad(rf, (0, 24-len(rf)), 'constant', constant_values=(0, 0))
+    except:
+        closest_file = args.default_radar
+        # print('Using default radar file:', closest_file)
+        
+    return closest_file
     
+    # radar = pyart.io.read_nexrad_archive(f's3://{closest_file}')
+    # radar_ds = pyart.util.columnsect.get_field_location(radar, lat, lon)
+    # rf = radar_ds['reflectivity'].data
     
-    return rf
+    # # Make the length of the reflectivity data 24 if it is less than that 
+    # if len(rf) < 24:
+    #     rf = np.pad(rf, (0, 24-len(rf)), 'constant', constant_values=(0, 0))
+    
+    # return rf
     
 def get_radar_data(df, radar, lat, lon):
     '''
     This function will get the radar data for the mesonet data. 
     '''
-    radar = 'KENX'
     df['time'] = pd.to_datetime(df.index)
-    print(df['time'])
-    df['reflectivity'] = df.apply(lambda x: get_reflectivity(x['time'], radar, lat, lon), axis=1)
+    fs = fsspec.filesystem("s3", anon=True)
+    df['reflectivity'] = df['time'].apply(lambda x: get_reflectivity_file(x, radar, lat, lon, fs))
     
     return df
     
@@ -113,7 +120,7 @@ if __name__ == '__main__':
     # print(args)
     print('Initializing wandb...')
     
-    run = wandb.init(project='ZR', 
+    run = wandb.init(project='radar_data', 
             entity='vishnupk',
             name=f'Radar_{args.year}', 
             dir='/scratch/vishnupk/wandb', 
@@ -127,6 +134,8 @@ if __name__ == '__main__':
         print(file)
         execute(file, args)
         print('Done for file:', file)
+        print('-----------------------------------')
+        print('-----------------------------------')
     
     run.finish()
         
