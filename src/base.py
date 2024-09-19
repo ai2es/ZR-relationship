@@ -1,5 +1,8 @@
 #### IMPORTS ####
+from ast import mod
+from cgi import test
 import stat
+import time
 import numpy as np
 import pandas as pd
 import os 
@@ -13,6 +16,7 @@ import wandb
 ####### CURRENTLY USING run_model.py or run_nn.py TO RUN THE CODE #######
 # TODO: Clean up the code and make it more modular, make this base file the main file to run the code.  
 
+### COMMAND LINE ARGUMENTS AND WANBD SETUP ###  
 def create_parser():
     '''
     This function will help create the parser for the command line arguments. 
@@ -24,7 +28,7 @@ def create_parser():
     parser.add_argument('--year', type=str, default = '2016', help='Year to run the model for.')
     
     ## Mesonet Arguments 
-    parser.add_argument('--station', type=str, help='Station Name', required=True)
+    parser.add_argument('--station', type=str, help='Station Name', required=False)
     parser.add_argument('--mesonet_base_path', type=str,default='/home/vishnupk/ai2es/vishnupk/mesonet/stations', help='Path to the mesonet data.')
     
     ## Radiometer Arguments 
@@ -43,6 +47,9 @@ def check_args(args):
     '''
     # TODO: Add more checks for the arguments.
     
+    if args is None:
+        args = create_parser() 
+    
     return args
 
 def build_run_name(args):
@@ -52,8 +59,17 @@ def build_run_name(args):
     #TODO: Add more to the run name.
     
     name = args.station
+    name += '_test'
     
     return name
+
+def build_run_tags(args):
+    '''
+    This function will build the run tags for the wandb setup. 
+    '''
+    tags = [args.station] 
+        
+    return tags 
 
 #### IMPORT DATA FUNCTIONS #### 
 
@@ -67,33 +83,140 @@ def load_data(args):
                            'EHAM', 'JORD', 'OWEG', 'QUEE','REDH', 'STAT', 
                            'STON', 'SUFF', 'TUPP','WANT', 'WEBS']
     
-    # Load the mesonet data and get radar data for it 
-    print('Loading the mesonet data...') 
+    # # Load the mesonet data and get radar data for it 
+    # print('Loading the mesonet data...') 
     
-    m_files = []
+    # m_files = []
     
-    for path, subdirs, files in os.walk(args.mesonet_base_path):
-        for name in files:
-            if name.endswith('.nc'):
-                m_files.append(os.path.join(path, name))
+    # for path, subdirs, files in os.walk(args.mesonet_base_path):
+    #     for name in files:
+    #         if name.endswith('.nc'):
+    #             m_files.append(os.path.join(path, name))
      
-    m_files = sorted(m_files)
-    mesonet_data = xr.open_mfdataset(m_files).sel(station=args.station)
+    # m_files = sorted(m_files)
+    # # # Load all the mesonet station data 
+    # # mesonet_data = xr.open_mfdataset(m_files).sel(station=args.station)
     
-    # Load the mesonet data 
+    # # Load the mesonet data 
+   
     
+    # df = pd.read_pickle('/home/vishnupk/ai2es/vishnupk/dataset/'+ args.station + '_2021.pkl')
 
-    if args.radiometer:
-        if args.station in radiometer_stations:
-            print('The station is in the radiometer data...') 
+    # if args.radiometer:
+    #     if args.station in radiometer_stations:
+    #         print('The station is in the radiometer data...') 
             
+    #         radiometer_data = pd.read_pickle(args.radiometer_base_path + '/' + args.station + '_2021.pkl')
+    
+    # TEMPORARY: Load the mesonet data and radiometer data for BRON station. 
+    mesonet_data = pd.read_pickle('/home/vishnupk/ai2es/vishnupk/dataset/BRON_2021.pkl')
+    radiometer_data = xr.open_dataset('/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/radiometer2021.nc')
+    
+    radiometer_data = radiometer_data.sel(station='PROF_BRON')
+    liquid = radiometer_data.liquid
+    mesonet_data['date'] = mesonet_data.index
+    mesonet_data['liquid'] = mesonet_data['date'].apply(lambda x: liquid.sel(time=x, method='nearest').data)
+    mesonet_data['time_of_day'] = mesonet_data['date'].apply(lambda x: np.cos((x.hour + x.minute/60)/24))
+    mesonet_data['time_of_year'] = mesonet_data['date'].apply(lambda x: np.cos(x.dayofyear/365)) 
+    
+    return mesonet_data 
             
-            
-
 ### DATA FILTERING FUNCTIONS ### 
 
+def filter_data(data):
+    '''
+    This function will filter the data for the experiment. 
+    '''
+    # Filter the data 
+    
+    data = data.fillna(-9999)  
+    
+    meso_features = ['elev', 'tair', 'ta9m', 'tslo', 'relh', 'srad', 
+                'pres', 'wspd_sonic', 'wmax_sonic', 'wssd_sonic', 'wdir_sonic',
+                'wdsd_sonic', 'wspd_prop', 'wmax_prop', 'wssd_prop', 'wdir_prop',
+                'wdsd_prop', 'wspd_merge', 'wmax_merge', 'wssd_merge', 'wdir_merge',
+                'wdsd_merge', 'ts05', 'ts25', 'ts50', 'sm05', 'sm25', 'sm50', 'frozen05', 'frozen25',
+                'frozen50', 'snow_depth', 'time_of_day', 'time_of_year']
+    
+    y_features = ['precip_rate']
+    rdr_features = ['reflectivity']
+    radio_features = ['liquid']
+    
+    
+    meso = data[meso_features] 
+    rdr = data[rdr_features] 
+    radio = data[radio_features] 
+    y = data[y_features] 
+    
+    # Unpack rdr data 
+    rdr = pd.DataFrame(rdr['reflectivity'].values.tolist(), columns=['refl_'+str(i+1) for i in range(23)], index=rdr.index)
+    radio = pd.DataFrame(radio['liquid'].values.tolist(), columns=['liquid_'+str(i+1) for i in range(173)], index=radio.index)
+    
+    rdr = rdr.fillna(-9999)
+    radio = radio.fillna(-9999)
+    
+    # Pack the data into tuples 
+    meso_tensor =tf.convert_to_tensor(meso.values, dtype=tf.float32)
+    rdr_tensor = tf.convert_to_tensor(rdr.values, dtype=tf.float32) 
+    radio_tensor = tf.convert_to_tensor(radio.values, dtype=tf.float32) 
+    y_tensor = tf.convert_to_tensor(y.values, dtype=tf.float32) 
+    
+    dataset = tf.data.Dataset.from_tensor_slices(((meso_tensor, rdr_tensor, radio_tensor), y_tensor))
+    
+    return dataset
+
+def split_data(data):
+    '''
+    This function will split the data into training and testing sets. 
+    '''
+    # Split the data into training and testing sets. 
+    
+    train = data.take(int(0.7*len(data)))
+    val = data.skip(int(0.7*len(data))).take(int(0.15*len(data))) 
+    test = data.skip(int(0.85*len(data))) 
+    
+    train = train.shuffle(buffer_size=10000, reshuffle_each_iteration=True).batch(32).repeat()
+    val = val.batch(32)
+    return train, val, test
 
 ### EXECTUTION FUNCTIONS ###
+
+def build_model(ds):
+    '''
+    This function will build the model for the experiment. 
+    '''
+    tf.keras.backend.clear_session()
+    # Build the model 
+    
+    meso_input = tf.keras.layers.Input(shape=(34,), name='meso_input') 
+    rdr_input = tf.keras.layers.Input(shape=(23,), name='rdr_input') 
+    radio_input = tf.keras.layers.Input(shape=(173,), name='radio_input') 
+    
+    meso = tf.keras.layers.Dense(128, activation='elu')(meso_input) 
+    meso = tf.keras.layers.Dense(64, activation='elu')(meso) 
+    meso = tf.keras.layers.Dense(32, activation='elu')(meso) 
+    
+    rdr = tf.keras.layers.Dense(128, activation='elu')(rdr_input) 
+    rdr = tf.keras.layers.Dense(64, activation='elu')(rdr) 
+    rdr = tf.keras.layers.Dense(32, activation='elu')(rdr) 
+    
+    radio = tf.keras.layers.Dense(128, activation='elu')(radio_input) 
+    radio = tf.keras.layers.Dense(64, activation='elu')(radio) 
+    radio = tf.keras.layers.Dense(32, activation='elu')(radio) 
+    
+    combined = tf.keras.layers.concatenate([meso, rdr, radio]) 
+    
+    combined = tf.keras.layers.Dense(128, activation='elu')(combined) 
+    combined = tf.keras.layers.Dense(64, activation='elu')(combined) 
+    combined = tf.keras.layers.Dense(32, activation='elu')(combined) 
+    
+    output = tf.keras.layers.Dense(1, activation='linear')(combined) 
+    
+    model = tf.keras.Model(inputs=[meso_input, rdr_input, radio_input], outputs=output) 
+    
+    model.compile(optimizer='adam', loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+    
+    return model
 
 def execute_exp(args):
     '''
@@ -103,17 +226,60 @@ def execute_exp(args):
     print('Loading the data...')
     ds = load_data(args)
     
+    # print(ds.head(5))
     # Filter the data
     print('Filtering the data...')
+    ds = filter_data(ds)
+    
+    train_ds, val_ds, test_ds = split_data(ds) 
+    # Build the model 
+    
+    model = build_model(ds)
+    
+    keras.utils.plot_model(model,to_file='model_plot.png', show_shapes=True, show_layer_names=True, expand_nested=False) 
+    
+    # Log the models to Wandb 
+    wandb.log({'model_graph': wandb.Image('model_plot.png')})
+    
+    model.summary()
     
     # Run the model
     print('Running the model...')
     
-    # Save the model
-    print('Saving the model...')
+    train_ds = train_ds.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
+    val_ds = val_ds.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
     
-    # Save the results
-    print('Saving the results...')
+    
+    model.fit(train_ds, 
+              epochs=1000, 
+              steps_per_epoch=100,
+              verbose=1,
+              validation_data=val_ds, 
+              callbacks=[keras.callbacks.EarlyStopping(patience=200, restore_best_weights=True),
+                         wandb.keras.WandbMetricsLogger(),
+                         wandb.keras.WandbModelCheckpoint(filepath='/scratch/vishnupk/wandb/models/radiometer_{epoch:02d}_{val_loss:.2f}.keras',
+                                                          monitor='val_loss', verbose=0, mode='min', save_best_only=False)]
+    )
+    
+    print('Data has been evaluated')
+
+    train_eval = model.evaluate(train_ds)
+    val_eval = model.evaluate(val_ds)
+    test_eval = model.evaluate(test_ds)
+
+    wandb.log({'Train RMSE': train_eval[2], 'Val RMSE': val_eval[2], 'Test RMSE': test_eval[2]})
+    
+    print('Training Evaluation')
+    print(train_eval)
+
+    print('Validation Evaluation')
+    print(val_eval)
+
+    print('Test Evaluation')
+    print(test_eval)
+    
+    # Save the model 
+    
     
     return None
 
@@ -126,10 +292,6 @@ if __name__ == "__main__":
     # Create the parser for the command line arguments. 
     args = create_parser() 
     
-    # In case the args are not set from file, it will retry to set args from the parser
-    if args is None:
-        args = create_parser()
-    
     # Check the arguments to make sure they are correct and make changes if necessary. 
     args = check_args(args)
     print(args)
@@ -138,35 +300,36 @@ if __name__ == "__main__":
     #Initialize Weights and Biases 
     
     run_name = build_run_name(args)
-    tag_list =[args.station]
+    tag_list = build_run_tags(args)
+    
     print(run_name)
     
-    # run = wandb.init(project='ZR', 
-    #            entity='ai2es',
-    #            name=run_name, 
-    #            dir='/scratch/vishnupk/wandb', 
-    #            config=args,
-    #            job_type='Model Training',
-    #            tags=tag_list
-    #            )
+    run = wandb.init(project='ZR', 
+               entity='ai2es',
+               name=run_name, 
+               dir='/scratch/vishnupk/wandb', 
+               config=args,
+               job_type='Test',
+               tags=tag_list
+               )
         
     # use GPU if available 
-    
-    print(device_lib.list_local_devices())
-    
-    physical_devices = tf.config.experimental.list_physical_devices('GPU') 
-    if physical_devices:
-        print('GPU Available:', tf.config.list_physical_devices('GPU')) 
-        tf.config.experimental.set_memory_growth(physical_devices[0], True) 
-    else:
-        print('No GPU Available...') 
+    gpus = tf.config.list_physical_devices('GPU')
+    if gpus:
+    # Restrict TensorFlow to only use the first GPU
+        try:
+            tf.config.set_visible_devices(gpus[0], 'GPU')
+            logical_gpus = tf.config.list_logical_devices('GPU')
+            print(len(gpus), "Physical GPUs,", len(logical_gpus), "Logical GPU")
+        except RuntimeError as e:
+            # Visible devices must be set before GPUs have been initialized
+            print(e)
     
     if not args.nogo:
         # Run the model
         
-        print('Running the model...')
+        print('Executing...')
         execute_exp(args)
     
-    # run.finish()
-    
+    run.finish()
     

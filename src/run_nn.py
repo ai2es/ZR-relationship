@@ -166,7 +166,7 @@ def execute_nn(args):
                         # steps_per_epoch=100,
                         # batch_size=32,
                         validation_data=(X_valid, y_valid),
-                        callbacks=[keras.callbacks.EarlyStopping(patience=200, restore_best_weights=True),
+                        callbacks=[keras.callbacks.EarlyStopping(patience=30, restore_best_weights=True),
                                    wandb.keras.WandbMetricsLogger(),
                                    wandb.keras.WandbModelCheckpoint(filepath='/scratch/vishnupk/wandb/models/nn_model_{epoch:02d}_{val_loss:.2f}.keras',
                                                                     monitor='val_loss', verbose=0, mode='min', save_best_only=False)
