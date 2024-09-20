@@ -3,6 +3,7 @@ from ast import mod
 from cgi import test
 import stat
 import time
+from matplotlib import pyplot as plt
 import numpy as np
 import pandas as pd
 import os 
@@ -201,6 +202,10 @@ def build_model(ds):
     rdr = tf.keras.layers.Dense(32, activation='elu')(rdr) 
     
     radio = tf.keras.layers.Dense(128, activation='elu')(radio_input) 
+    # Convert all inputs to 0 
+    if not args.radiometer:
+        radio = tf.keras.layers.Lambda(lambda x: tf.zeros_like(x))(radio) 
+        
     radio = tf.keras.layers.Dense(64, activation='elu')(radio) 
     radio = tf.keras.layers.Dense(32, activation='elu')(radio) 
     
@@ -263,20 +268,26 @@ def execute_exp(args):
     
     print('Data has been evaluated')
 
-    train_eval = model.evaluate(train_ds)
-    val_eval = model.evaluate(val_ds)
-    test_eval = model.evaluate(test_ds)
-
-    wandb.log({'Train RMSE': train_eval[2], 'Val RMSE': val_eval[2], 'Test RMSE': test_eval[2]})
+    x, y = zip(*test_ds)
     
-    print('Training Evaluation')
-    print(train_eval)
-
-    print('Validation Evaluation')
-    print(val_eval)
-
-    print('Test Evaluation')
-    print(test_eval)
+    # test_eval = model.evaluate(test_ds)
+    # predictions = model.predict(x) 
+    # wandb.log({ 'Test RMSE': test_eval[2]})
+    # calculate rmse 
+    
+    # rmse = np.sqrt(np.mean((y - predictions)**2)) 
+    # wandb.log({'Test RMSE': rmse}) 
+    
+    # print('Test Evaluation')
+    # print(test_eval)
+    
+    
+    # y = np.array(y)
+    # predictions = np.array(predictions)
+    
+    # Plot the results 
+    # table = wandb.Table(data=[y,predictions], columns = ['Actual', 'Model Output'])
+    # wandb.log({'scatter_plot': wandb.plot.scatter(table, 'Actual', 'Model Output')})
     
     # Save the model 
     
