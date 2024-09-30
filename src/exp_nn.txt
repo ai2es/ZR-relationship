@@ -2,8 +2,10 @@
 --station=BRON
 --data_path=/home/vishnupk/ai2es/vishnupk/dataset/
 --lr=0.0001
+--epochs=10000
 --lr_decay=0.96
 --activation=elu
 --a_activation=elu
 --b_activation=sigmoid
 --clipnorm=0.0001
+--weighted

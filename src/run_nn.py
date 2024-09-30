@@ -13,6 +13,93 @@ from run_model import build_weighted_examples
 import tensorflow as tf
 import plotly.express as px 
 
+def create_scatter_plot(actual, predicted): 
+    '''
+    This function will create a scatter plot of the actual vs the predicted values. 
+    '''
+    import matplotlib.pyplot as plt
+    print('Creating Scatter Plot...')
+    print(actual.shape, predicted.shape)
+    if actual.shape[0] != predicted.shape[0]: 
+        print('Actual and Predicted values do not have the same shape.')
+        return None
+    
+    x = np.linspace(0, 8, 8)
+    
+    plt.figure(figsize=(10,10))
+    plt.scatter(actual, predicted, alpha=0.5) 
+    plt.plot(x, x, color='red', linestyle='--')
+    
+    # Setting our axes up by the same number
+    plt.xlim(0,8)
+    plt.ylim(0,8)
+    
+    plt.xlabel('Actual Rainfall Rate (mm/hr)') 
+    plt.ylabel('Predicted Rainfall Rate (mm/hr)') 
+    plt.title('Actual vs Predicted Rainfall Rate') 
+    plt.grid(True) 
+    plt.savefig('actual_vs_predicted.png') 
+    wandb.log({'Scatter Plot': wandb.Image('actual_vs_predicted.png')}) 
+    plt.show() 
+
+    return None 
+
+def create_temporal_plot(actual, predicted, test = True):
+    '''
+    
+    This function will create a temporal plot of the predictions and the actual values. 
+    
+    actual: Actual values of the rainfall rate. 
+    predicted: Predicted values of the rainfall rate. 
+    
+    Either one expected to be pandas series for datetime index.
+    '''
+    if not isinstance(actual, pd.Series) and not isinstance(predicted, pd.Series):
+        print('Actual or Predicted values should be pandas series with datetime index for temporal plot.')
+        return None
+    
+    if not isinstance(actual, pd.Series) or not isinstance(predicted, pd.Series): 
+         
+        if not isinstance(predicted, pd.Series): 
+            print('Predicted values not in pandas series format. Converting to pandas series...')
+            print('Assuming the index is the same as the actual values')
+            predicted = pd.Series(predicted) 
+            predicted.index = actual.index
+        else:
+            print('Actual values not in pandas series format. Converting to pandas series...')
+            print('Assuming the index is the same as the predicted values')
+            actual = pd.Series(actual) 
+            actual.index = predicted.index
+    
+    # sort the values by the index 
+    actual = actual.sort_index() 
+    predicted = predicted.sort_index() 
+    
+    print('Creating Temporal Plot...')
+    
+    plt.figure(figsize=(10,5))
+    
+    plt.plot(actual, label='Actual', color='blue')
+    plt.plot(predicted, label='Predicted', color='red')
+    
+    plt.xlabel('Time')
+    plt.ylabel('Rainfall Rate (mm/hr)')
+    
+    plt.legend()
+    plt.grid(True)
+    if test:
+        plt.title('Temporal Plot of Actual and Predicted Rainfall Rate for Test Data')
+        plt.savefig('temporal_plot_test.png')
+        wandb.log({'Temporal Plot for Test': wandb.Image('temporal_plot_test.png')})
+    else:
+        plt.title('Temporal Plot of Actual and Predicted Rainfall Rate')
+        plt.savefig('temporal_plot.png')
+        wandb.log({'Temporal Plot': wandb.Image('temporal_plot.png')})
+    
+    plt.show()
+    
+    return None
+
 def nn_preprocess_data(data):
     '''
     This function will preprocess the data by padding the reflectivity values to make them of the same length.
@@ -108,12 +195,41 @@ def build_model(args, input_shape):
     
     # Compile the model 
     opt = keras.optimizers.Adam(learning_rate = learning_rate_schedule, clipnorm=args.clipnorm)
-    model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+    model.compile(optimizer=opt, loss= rmse_weighted_loss, metrics=[keras.metrics.RootMeanSquaredError()]) 
 
     # Print the model summary
     model.summary() 
 
     return model 
+
+def rmse_weighted_loss(y_true, y_pred):
+    '''
+    This function will define a custom loss function for the model. 
+    '''
+    import numpy as np 
+    
+    # Build the weights for the loss function 
+    weights = tf.math.log(1.1 + y_true)
+
+    # Calculate the squared difference 
+    squared_difference = tf.square(y_true - y_pred) 
+    
+    # Calculate the weighted squared difference 
+    weighted_squared_difference = squared_difference * weights 
+    
+    
+    return tf.reduce_mean(weighted_squared_difference)
+
+def compute_fvaf(y_true, y_pred):
+    '''
+    This function will compute the Fraction accounted for variance (FVAF) for the model. 
+    '''
+    mse = np.mean((y_pred - y_true)**2)
+    var = np.mean((y_true - np.mean(y_true))**2)
+    
+    fvaf = 1 - (mse/var)
+    
+    return fvaf
 
 def execute_nn(args): 
 
@@ -157,10 +273,11 @@ def execute_nn(args):
     
     else: 
         weights = np.ones(y_train.shape[0])
+        print(weights)
         weights = weights/weights.sum() # Equal weights for all examples 
 
     history = model.fit(X_train, y_train,
-                        epochs=10000,
+                        epochs=args.epochs,
                         verbose=0,
                         sample_weight=weights,  
                         # steps_per_epoch=100,
@@ -192,27 +309,44 @@ def execute_nn(args):
     # plot the a,b values against the marshall palmer and summer deep convection model 
     
     # Create Marshall palmer and summer deep convection model outputs 
-    mp = Z_to_R(X_test.iloc[:,-1], 200, 1.6)
-    sdc = Z_to_R(X_test.iloc[:,-1], 300, 1.4) 
-    test_ab = model.predict(X_test)
-    test_ab = np.squeeze(test_ab)
-    print(test_ab.shape)
-
-    df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test ,'model_output': test_ab})  
+    # mp = Z_to_R(X_test.iloc[:,-1], 200, 1.6)
+    # sdc = Z_to_R(X_test.iloc[:,-1], 300, 1.4) 
     
-    create_rainfall_rate_plot(df.sample(100))
-    create_plotly_scatter_plots(df, args) 
+    train_predictions = model.predict(X_train)
+    train_predictions = np.squeeze(train_predictions)
+    
+    test_predictions = model.predict(X_test)
+    test_predictions = np.squeeze(test_predictions)
+
+    # df = pd.DataFrame({'marshall_palmer': mp, 'summer_deep_convection': sdc, 'actual': y_test ,'model_output': test_predictions})  
+    
+    # create_rainfall_rate_plot(df.sample(100))
+    # create_plotly_scatter_plots(df, args) 
+    create_scatter_plot(y_test, test_predictions)
+    create_temporal_plot(y_test, test_predictions, test=True)
+    create_temporal_plot(y_train, train_predictions, test=False)
+    # Fraction accounted for variance (FVAF)
+    # FVAF = 1- (MSE/VAR)
+    
+    test_fvaf = compute_fvaf(y_test, test_predictions) 
+    wandb.log({'Test FVAF': test_fvaf}) 
+    
+    
+    train_fvaf = compute_fvaf(y_train, train_predictions)
+    wandb.log({'Train FVAF': train_fvaf})
+    
+    
     
     # my_table = wandb.Table(dataframe=df)
     # wandb.log({'output_comparision': my_table})
     
-    mp_rmse = np.sqrt(np.mean((mp - y_test)**2)) 
-    sdc_rmse = np.sqrt(np.mean((sdc - y_test)**2)) 
+    # mp_rmse = np.sqrt(np.mean((mp - y_test)**2)) 
+    # sdc_rmse = np.sqrt(np.mean((sdc - y_test)**2)) 
     
-    wandb.log({'Marshall Palmer RMSE': mp_rmse, 'Summer Deep Convection RMSE': sdc_rmse}) 
+    # wandb.log({'Marshall Palmer RMSE': mp_rmse, 'Summer Deep Convection RMSE': sdc_rmse}) 
     
-    print(f'Marshall Palmer RMSE: {mp_rmse}') 
-    print(f'Summer Deep Convection RMSE: {sdc_rmse}') 
+    # print(f'Marshall Palmer RMSE: {mp_rmse}') 
+    # print(f'Summer Deep Convection RMSE: {sdc_rmse}') 
     
     return None
 
@@ -255,11 +389,11 @@ if __name__ == "__main__":
     
     # use GPU if available 
     
-    print(device_lib.list_local_devices())
+    # print(device_lib.list_local_devices())
     
     physical_devices = tf.config.experimental.list_physical_devices('GPU') 
     if physical_devices:
-        print('GPU Available:', tf.config.list_physical_devices('GPU')) 
+        print('GPU Available') 
         tf.config.experimental.set_memory_growth(physical_devices[0], True) 
     else:
         print('No GPU Available...') 

@@ -25,6 +25,7 @@ def create_parser():
     parser.add_argument('--test_model', action='store_true', help='Set to True to test the model')
     parser.add_argument('--ZR_model', action='store_true', help='Set to True to use the ZR model')
     parser.add_argument('--weighted', action='store_true', help='Set to True to use weighted loss')
+    parser.add_argument('--epochs', type=int, default=10000, help='Number of epochs for the model')
 
     # ZR model arguments 
     # parser.add_argument('--set_a', type=bool, default=False, help='Set A to be a constant for ZR model')
@@ -71,20 +72,24 @@ def build_name(args):
     name = ''
     if args.test_model:
         name += 'Mesonet_1_' 
-         
+    
+    if args.epochs < 100:
+        name+= 'test_'
+    
     name+= f'{args.station}_{args.year}'
     
     if not args.ZR_model:
         name+= '_NN' 
-    if args.a:
-        name+=f'_a_{args.a}'
-    if args.b:
-        name+=f'_b_{args.b}'
+    else:
+        if args.a:
+            name+=f'_a_{args.a}'
+        if args.b:
+            name+=f'_b_{args.b}'
     
     if args.weighted:
         name+= '_weighted' 
 
-    name+=f'_{args.activation}_{args.a_activation}_{args.b_activation}_{args.lr}_clip_{args.clipnorm}_decay_{args.lr_decay}'
+    name+=f'_{args.activation}_{args.lr}_clip_{args.clipnorm}_decay_{args.lr_decay}'
     
     return name
 
@@ -405,10 +410,12 @@ def build_weighted_examples(y):
     max_rainfall = 70.0 
     weights = np.zeros(y.shape) 
 
-    weights = 1 - ((max_rainfall - y)/max_rainfall)
+    weights = np.log(1 + y) / np.log(1 + max_rainfall)
+    
+    # weights = 1 - ((max_rainfall - y)/max_rainfall)
 
     # In rare case (think flooding) where the rainfall rate is more than 100 mm/hr, we will assign a weight of 1.0 
-    weights[y > max_rainfall] = 1.0 
+    # weights[y > max_rainfall] = 1.0 
 
     return weights 
 
@@ -620,7 +627,7 @@ def build_nn_model(args, input_shape):
         # Compile the model 
         opt = keras.optimizers.Adam(learning_rate = learning_rate_schedule, clipnorm=args.clipnorm) 
         
-        model.compile(optimizer=opt, loss='mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
+        model.compile(optimizer=opt, loss= 'mse', metrics=[keras.metrics.RootMeanSquaredError()]) 
 
         return model 
 

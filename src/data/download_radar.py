@@ -1,8 +1,6 @@
 # This is a standalone script that downloads radar data from the NEXRAD archive. 
 # It is not used in the main pipeline, but is included here for reference. 
 
-
-from math import e
 import os
 import nexradaws.resources
 import nexradaws.resources.awsnexradfile
@@ -10,6 +8,7 @@ import datetime
 import nexradaws
 from datetime import datetime, timedelta
 import xarray as xr 
+import wandb
 
 def get_mesonet_files(year):
     mesonet_files = []
@@ -23,8 +22,9 @@ def get_mesonet_files(year):
 
 def get_radar_files(mesonet_files, year):
     radar_files = []
-    
+    i = 0 
     for file in mesonet_files:
+        print(f'{i}/{len(mesonet_files)}')
         print(f'Opening {file} ...')
         ds = xr.open_dataset(f'/home/vishnupk/ai2es/vishnupk/mesonet/radar/{year}/{file}')
         radar_files.append(ds.reflectivity.data)
@@ -79,7 +79,6 @@ def make_AWSNEXRADFile(files):
     return new_files
 
 def check_file_exists_and_download(files):
-
     import fsspec 
     # Download the files from the s3 bucket 
     fs = fsspec.filesystem("s3", anon=True) 
@@ -100,7 +99,8 @@ def check_file_exists_and_download(files):
                 fs.get(file, f'/home/vishnupk/ai2es/vishnupk/radar-cache/{file_name}')
                 # new_files.append(file)
             else:
-                print(f'{file} already exists in cache. Skipping Download ...')
+                 #print(f'{file} already exists in cache. Skipping Download ...')
+                 pass 
             
     return None
 
@@ -109,11 +109,23 @@ if __name__ == '__main__':
     # walk the directory and extract filenames for each radar file from the mesonet archive
     # manually setting year since the script will only be run once for a year's worth of data download
     
-    year = '2016'
+    year = '2021'
+    
+    run = wandb.init(project='radar_data', 
+                     entity='vishnupk',
+                     name=f'data_{year}', 
+                     dir='/scratch/vishnupk/wandb', 
+                     job_type='data_download',
+                     tags=['radar', 'data_download', 'mesonet', 'nexrad']
+                     )
+    
+  
     
     print('Reading mesonet files ...')
     mesonet_files = get_mesonet_files(year)
     radar_files = get_radar_files(mesonet_files, year)
+    
+    run.finish()
     print('Done!')
 
     

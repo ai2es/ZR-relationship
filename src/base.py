@@ -30,7 +30,7 @@ def create_parser():
     
     ## Mesonet Arguments 
     parser.add_argument('--station', type=str, help='Station Name', required=False)
-    parser.add_argument('--mesonet_base_path', type=str,default='/home/vishnupk/ai2es/vishnupk/mesonet/stations', help='Path to the mesonet data.')
+    parser.add_argument('--mesonet_base_path', type=str,default='/home/vishnupk/ai2es/vishnupk/mesonet/', help='Path to the mesonet data.')
     
     ## Radiometer Arguments 
     parser.add_argument('--radiometer', action='store_true', help='Use radiometer data.')
@@ -38,6 +38,8 @@ def create_parser():
     
     # Experiment Arguments 
     parser.add_argument('--nogo', action='store_true', help='Do not run the model.')
+    parser.add_argument('--epochs', type=int, default=10000, help='Number of epochs to run the model for.')
+    parser.add_argument('--steps_per_epoch', type=int, default=100, help='Number of steps per epoch.')
 
 
     return parser.parse_args()
@@ -60,7 +62,11 @@ def build_run_name(args):
     #TODO: Add more to the run name.
     
     name = args.station
-    name += '_test'
+    
+    if args.epochs<100:
+        name += '_test'
+
+    
     
     return name
 
@@ -69,7 +75,12 @@ def build_run_tags(args):
     This function will build the run tags for the wandb setup. 
     '''
     tags = [args.station] 
-        
+    if args.radiometer:
+        tags.append('radiometer')
+    
+    if args.epochs<100:
+        tags.append('test')
+    
     return tags 
 
 #### IMPORT DATA FUNCTIONS #### 
@@ -109,7 +120,8 @@ def load_data(args):
             
     #         radiometer_data = pd.read_pickle(args.radiometer_base_path + '/' + args.station + '_2021.pkl')
     
-    # TEMPORARY: Load the mesonet data and radiometer data for BRON station. 
+    # TEMPORARY: Load the mesonet data and radiometer data for BRON station.
+    # Since we have radar data for this one station only for now.  
     mesonet_data = pd.read_pickle('/home/vishnupk/ai2es/vishnupk/dataset/BRON_2021.pkl')
     radiometer_data = xr.open_dataset('/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/radiometer2021.nc')
     
@@ -117,8 +129,10 @@ def load_data(args):
     liquid = radiometer_data.liquid
     mesonet_data['date'] = mesonet_data.index
     mesonet_data['liquid'] = mesonet_data['date'].apply(lambda x: liquid.sel(time=x, method='nearest').data)
-    mesonet_data['time_of_day'] = mesonet_data['date'].apply(lambda x: np.cos((x.hour + x.minute/60)/24))
-    mesonet_data['time_of_year'] = mesonet_data['date'].apply(lambda x: np.cos(x.dayofyear/365)) 
+    mesonet_data['cos_time_of_day'] = mesonet_data['date'].apply(lambda x: np.cos((x.hour + x.minute/60)/24))
+    mesonet_data['cos_time_of_year'] = mesonet_data['date'].apply(lambda x: np.cos(x.dayofyear/365)) 
+    mesonet_data['sin_time_of_day'] = mesonet_data['date'].apply(lambda x: np.sin((x.hour + x.minute/60)/24))
+    mesonet_data['sin_time_of_year'] = mesonet_data['date'].apply(lambda x: np.sin(x.dayofyear/365)) 
     
     return mesonet_data 
             
@@ -254,13 +268,12 @@ def execute_exp(args):
     train_ds = train_ds.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
     val_ds = val_ds.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
     
-    
     model.fit(train_ds, 
-              epochs=1000, 
-              steps_per_epoch=100,
+              epochs=args.epochs, 
+              steps_per_epoch=args.steps_per_epoch,
               verbose=1,
               validation_data=val_ds, 
-              callbacks=[keras.callbacks.EarlyStopping(patience=200, restore_best_weights=True),
+              callbacks=[keras.callbacks.EarlyStopping(patience=40, restore_best_weights=True),
                          wandb.keras.WandbMetricsLogger(),
                          wandb.keras.WandbModelCheckpoint(filepath='/scratch/vishnupk/wandb/models/radiometer_{epoch:02d}_{val_loss:.2f}.keras',
                                                           monitor='val_loss', verbose=0, mode='min', save_best_only=False)]
