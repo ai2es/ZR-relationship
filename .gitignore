@@ -134,3 +134,8 @@ tests/output/
 tests/error/
 tests/out/
 
+# VS Code 
+.vscode/ 
+
+#Github workflow 
+.github/workflows/ 
