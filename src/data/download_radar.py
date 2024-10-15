@@ -9,7 +9,19 @@ import nexradaws
 from datetime import datetime, timedelta
 import xarray as xr 
 import wandb
+import argparse 
 
+def create_parser():
+    '''
+    This function will help create the parser for the command line arguments. 
+    '''
+    parser = argparse.ArgumentParser(description='Download radar data for a year', fromfile_prefix_chars='@')
+    
+    # Basic Arguments for what to run in the model. 
+    
+    parser.add_argument('--year', type=str, default = '2016', help='Year to run the model for.')
+    
+    return parser.parse_args()
 def get_mesonet_files(year):
     mesonet_files = []
     
@@ -21,18 +33,18 @@ def get_mesonet_files(year):
     return mesonet_files
 
 def get_radar_files(mesonet_files, year):
-    radar_files = []
-    i = 0 
+    
+    i = 1
     for file in mesonet_files:
+        radar_files = []
         print(f'{i}/{len(mesonet_files)}')
         print(f'Opening {file} ...')
         ds = xr.open_dataset(f'/home/vishnupk/ai2es/vishnupk/mesonet/radar/{year}/{file}')
         radar_files.append(ds.reflectivity.data)
         radar_files = list(radar_files)
-
         check_file_exists_and_download(radar_files) 
-    
-    
+        i+=1
+  
     return None
 
 def download_radar_files(files):
@@ -109,11 +121,13 @@ if __name__ == '__main__':
     # walk the directory and extract filenames for each radar file from the mesonet archive
     # manually setting year since the script will only be run once for a year's worth of data download
     
-    year = '2021'
+    args = create_parser() 
+    
+    year = args.year
     
     run = wandb.init(project='radar_data', 
                      entity='vishnupk',
-                     name=f'data_{year}', 
+                     name=f'check_{year}', 
                      dir='/scratch/vishnupk/wandb', 
                      job_type='data_download',
                      tags=['radar', 'data_download', 'mesonet', 'nexrad']
