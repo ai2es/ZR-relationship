@@ -1,4 +1,3 @@
---year=2021
 --base_dir=/home/vishnupk/ai2es/vishnupk/radar-cache
 --outputpath=/home/vishnupk/ai2es/vishnupk/mesonet/radar_images
---mes_file=/home/vishnupk/ai2es/vishnupk/mesonet/radar/2021/radar_BRON.nc
+--mes_file=/home/vishnupk/ai2es/vishnupk/mesonet/radar
