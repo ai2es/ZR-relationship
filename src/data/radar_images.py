@@ -46,6 +46,8 @@ def create_parser():
     parser.add_argument('--month', type=str, default = '01', help='Month to run the data extraction for.')
     parser.add_argument('--day', type=str, default = '01', help='Day to run the data extraction for.')
     parser.add_argument('--station', type=str, default = 'BRON', help='Station to run the data extraction for.')
+    
+    parser.add_argument('--exp', type=int, default = 372, help='Calculate month and day with it.')
     # Directories 
     parser.add_argument('--base_dir', type=str, default = '/home/vishnupk/ai2es/vishnupk/radar-cache', help='Base directory for the radar cache files.')
     parser.add_argument('--outputpath', type=str, default = '/home/vishnupk/ai2es/vishnupk/mesonet/radar_images', help='Output path for the radar images data.')
@@ -81,6 +83,11 @@ if __name__ == '__main__':
     global args 
     args = create_parser()
     
+    # Create month and day from the exp number 
+    if args.exp:
+        args.month = str(args.exp//30 + 1) # We dont need 00 month
+        args.day = str(args.exp%30)
+    
     # CHECK ARGS (Day and month should be 2 digits)
     
     if len(args.day) == 1: 
@@ -99,6 +106,7 @@ if __name__ == '__main__':
     run = wandb.init(project='radar_images',
                     entity='vishnupk', 
                     name=run_name, 
+                    tags='final',
                     dir='/scratch/vishnupk/wandb', 
                     job_type='radar_images')
     
@@ -131,7 +139,10 @@ if __name__ == '__main__':
         
         if not name_exists:
             print(f'Processing {file}')
-            data = pyart.io.read_nexrad_archive(file)
+            try:
+                data = pyart.io.read_nexrad_archive(file)
+            except:
+                continue 
             
             #get filename 
             name, ind = get_nexrad_name(file) 
