@@ -547,6 +547,10 @@ def build_model(example):
     radiometer_shape = example[0][1].shape 
     radar_shape = example[0][2].shape 
     
+    # kernel_regularizer
+    kernel = keras.regularizers.l2(0.001) 
+    
+    
     # input layers 
     mesonet_input = keras.layers.Input(shape=mesonet_shape, name='mesonet_input') 
     radiometer_input = keras.layers.Input(shape=radiometer_shape, name='radiometer_input') 
@@ -556,26 +560,26 @@ def build_model(example):
     combined = keras.layers.concatenate([mesonet_input, radiometer_input], axis = 1 ) 
     
     #combined model 
-    combined = keras.layers.Conv1D(128, 3, activation='elu')(combined)
+    combined = keras.layers.Conv1D(128, 3, activation='elu', kernel_regularizer= kernel)(combined)
     combined = keras.layers.MaxPooling1D(2)(combined) 
-    combined = keras.layers.Dropout(0.2)(combined)
-    combined = keras.layers.Conv1D(64, 3, activation='elu')(combined) 
+    combined = keras.layers.Dropout(0.5)(combined)
+    combined = keras.layers.Conv1D(64, 3, activation='elu', kernel_regularizer=kernel)(combined) 
     combined = keras.layers.MaxPooling1D(2)(combined) 
-    combined = keras.layers.Dropout(0.2)(combined)
-    combined = keras.layers.Conv1D(32, 3, activation='elu')(combined) 
+    combined = keras.layers.Dropout(0.5)(combined)
+    combined = keras.layers.Conv1D(32, 3, activation='elu', kernel_regularizer=kernel)(combined) 
     combined = keras.layers.MaxPooling1D(2)(combined)
-    combined = keras.layers.Dropout(0.2)(combined) 
-    combined = keras.layers.Flatten()(combined) 
+    combined = keras.layers.Dropout(0.5)(combined) 
+    combined = keras.layers.GlobalMaxPool1D()(combined) 
     
     # Radar model 
-    radar = keras.layers.Conv2D(128, (3,3), activation='elu')(radar_input) 
+    radar = keras.layers.Conv2D(128, (3,3), activation='elu', kernel_regularizer=kernel)(radar_input) 
     radar = keras.layers.MaxPooling2D(2)(radar) 
-    radar = keras.layers.Dropout(0.2)(radar) 
+    radar = keras.layers.Dropout(0.5)(radar) 
 
-    radar = keras.layers.Conv2D(32, (3,3), activation='elu')(radar) 
+    radar = keras.layers.Conv2D(32, (3,3), activation='elu', kernel_regularizer=kernel)(radar) 
     radar = keras.layers.MaxPooling2D(2)(radar) 
-    radar = keras.layers.Dropout(0.2)(radar)
-    radar = keras.layers.Flatten()(radar) 
+    radar = keras.layers.Dropout(0.5)(radar)
+    radar = keras.layers.GlobalMaxPool2D()(radar)
     
     # Concatenate the models 
     combined = keras.layers.concatenate([combined, radar]) 
