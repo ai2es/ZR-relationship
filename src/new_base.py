@@ -558,28 +558,44 @@ def build_model(example):
     
     # Combine mesonet and radiometer data 
     combined = keras.layers.concatenate([mesonet_input, radiometer_input], axis = 1 ) 
+    # combined = mesonet_input  # Exclude radiometer data for now. 
     
     #combined model 
-    combined = keras.layers.Conv1D(128, 3, activation='elu', kernel_regularizer= kernel)(combined)
+    combined = keras.layers.Conv1D(64, 3, kernel_regularizer= kernel)(combined)
+    combined = keras.layers.BatchNormalization()(combined) 
+    combined = keras.layers.Activation('elu')(combined) 
     combined = keras.layers.MaxPooling1D(2)(combined) 
     combined = keras.layers.Dropout(0.5)(combined)
-    combined = keras.layers.Conv1D(64, 3, activation='elu', kernel_regularizer=kernel)(combined) 
+    
+    combined = keras.layers.Conv1D(128, 3, kernel_regularizer=kernel)(combined) 
+    combined = keras.layers.BatchNormalization()(combined) 
+    combined = keras.layers.Activation('elu')(combined) 
     combined = keras.layers.MaxPooling1D(2)(combined) 
     combined = keras.layers.Dropout(0.5)(combined)
-    combined = keras.layers.Conv1D(32, 3, activation='elu', kernel_regularizer=kernel)(combined) 
+    
+    combined = keras.layers.Conv1D(256, 3, kernel_regularizer=kernel)(combined) 
+    combined = keras.layers.BatchNormalization()(combined) 
+    combined = keras.layers.Activation('elu')(combined) 
     combined = keras.layers.MaxPooling1D(2)(combined)
     combined = keras.layers.Dropout(0.5)(combined) 
-    combined = keras.layers.GlobalMaxPool1D()(combined) 
+    
+    
+    combined = keras.layers.Flatten()(combined) 
     
     # Radar model 
-    radar = keras.layers.Conv2D(128, (3,3), activation='elu', kernel_regularizer=kernel)(radar_input) 
+    radar = keras.layers.Conv2D(32, (3,3), activation='elu', kernel_regularizer=kernel, padding='same')(radar_input) 
     radar = keras.layers.MaxPooling2D(2)(radar) 
     radar = keras.layers.Dropout(0.5)(radar) 
 
-    radar = keras.layers.Conv2D(32, (3,3), activation='elu', kernel_regularizer=kernel)(radar) 
+    radar = keras.layers.Conv2D(64, (3,3), activation='elu', kernel_regularizer=kernel, padding='same')(radar) 
     radar = keras.layers.MaxPooling2D(2)(radar) 
     radar = keras.layers.Dropout(0.5)(radar)
-    radar = keras.layers.GlobalMaxPool2D()(radar)
+    
+    radar = keras.layers.Conv2D(128, (3,3), activation='elu', kernel_regularizer=kernel, padding='same')(radar) 
+    radar = keras.layers.MaxPooling2D(2)(radar) 
+    radar = keras.layers.Dropout(0.5)(radar)
+    
+    radar = keras.layers.Flatten()(radar)
     
     # Concatenate the models 
     combined = keras.layers.concatenate([combined, radar]) 
@@ -649,6 +665,8 @@ def execute_exp():
     # Log the models to Wandb 
     wandb.log({'model_graph': wandb.Image('model_plot.png')})
     
+    print(model.summary())
+    
     # Split the data into training and testing sets 
     train_ds, val_ds, test_ds = split_data(ds) 
     
@@ -681,6 +699,11 @@ def execute_exp():
     eval = model.evaluate(test_ds)
     print(eval)
     
+    # save the model 
+    model.save('/scratch/vishnupk/models/test_model_1.keras')
+    model.save('/scratch/vishnupk/models/test_model_1.h5') 
+    
+    
     ds = ds.batch(1)
     all_preds = model.predict(ds)
     all_preds = np.squeeze(all_preds) 
@@ -708,6 +731,12 @@ def execute_exp():
     print('FVAF Test:', fvaf_test.result()) 
     
     print('Test Evaluation Completed...')
+    
+    # Bring in the index file for temporal plot 
+    indexes = mesonet_data.time_5M.values 
+    
+    create_temporal_plot(indexes, y_all, all_preds)
+    
     
     return None 
 
@@ -748,6 +777,43 @@ def create_scatter_plot(actual, predicted, all = False):
     
     return None 
 
+def create_temporal_plot(indexes = None, actual = None, predicted = None):
+    '''
+    @param: indexes: time indexes for the data 
+    @param: actual: actual values for the data 
+    @param: predicted: predicted values for the data 
+    @param: all: flag to indicate if the plot is for all data or test data 
+    
+    This function creates a temporal plot of the actual vs the predicted values.
+    the indexes are the time values for the data. 
+    the actual and predicted values are the actual and predicted values for the data.  
+    
+    '''
+    
+    import matplotlib.pyplot as plt
+    print('Creating Time Series Plot...')
+    print(actual.shape, predicted.shape)
+    if actual.shape[0] != predicted.shape[0]: 
+        print('Actual and Predicted values do not have the same shape.')
+        return None
+    
+    plt.figure(figsize=(10,10))
+    if index is not None:
+        plt.plot(index, actual, label='Actual', color='blue')
+        plt.plot(index, predicted, label='Predicted', color='red')
+    else: 
+        plt.plot(actual, label='Actual', color='blue')
+        plt.plot(predicted, label='Predicted', color='red')
+    
+    plt.xlabel('Time') 
+    plt.ylabel('Rainfall Rate (mm/hr)') 
+    plt.title('Actual vs Predicted Rainfall Rate Temporal Plot') 
+    plt.grid(True) 
+    plt.legend()
+    plt.savefig('actual_vs_predicted_time_series.png') 
+    wandb.log({'Time Series Plot': wandb.Image('actual_vs_predicted_time_series.png')}) 
+    plt.show() 
+    return None 
 
 if __name__ == '__main__':
     
