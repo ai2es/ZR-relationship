@@ -187,6 +187,9 @@ def load_radiometer_data():
     for year in range(start_time.year, end_time.year):
         datasets.append(f'{args.radiometer_path}{year}/PROF_{args.station}.nc')
     
+    if datasets == []:
+        datasets.append(f'{args.radiometer_path}{start_time.year}/PROF_{args.station}.nc')
+    
     # check if all paths are valid, else remove them
     for path in datasets:
         if not check_path_for_xr(path):
