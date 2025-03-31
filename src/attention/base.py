@@ -5,9 +5,18 @@ import xarray as xr
 import argparse 
 import os 
 import wandb 
-
+import datetime
+from keras_hub.layers import TransformerEncoder, TransformerDecoder
  
 # Arguments
+
+def list_of_strings(arg):
+    '''
+    This function converts a string of comma separated values into a list of strings. 
+    It is used to parse the command line arguments. 
+    '''
+    return arg.split(',')
+
 def create_parser():
     '''
     This is the function that creates the argument parser for the script.
@@ -16,7 +25,41 @@ def create_parser():
     '''
     parser = argparse.ArgumentParser(description='Train a Transformer model on mesonet dataset.', fromfile_prefix_chars='@') 
 
-    parser.add_argument('--data_dir', type=str, default='data/mesonet', help='Directory containing the dataset')
+    parser.add_argument('--data_dir', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Directory containing the dataset')
+    parser.add_argument('--radar_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/', help='Path to the radar images')
+    parser.add_argument('--mesonet_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the mesonet data')
+    parser.add_argument('--radiometer_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
+    parser.add_argument('--start_time', type=str, default='2020-01-01 00:00:00', help='Start time for the data')
+    parser.add_argument('--end_time', type=str, default='2020-02-01 00:00:00', help='End time for the data')
+    parser.add_argument('--station_list', type=list_of_strings, default='VOOR,DUAN,MEDU,SCHO,KIND', help='List of stations to use for training')
+    
+    # Add the arguments for the model 
+    parser.add_argument('--model', type=str, default='Transformer', help='Model to use for training')
+    parser.add_argument('--num_layers', type=int, default=4, help='Number of layers in the model')
+    parser.add_argument('--num_heads', type=int, default=4, help='Number of heads in the model')
+    parser.add_argument('--d_model', type=int, default=128, help='Dimension of the model')
+    parser.add_argument('--dff', type=int, default=512, help='Dimension of the feed forward network')
+    parser.add_argument('--dropout_rate', type=float, default=0.1, help='Dropout rate for the model')
+    parser.add_argument('--activation', type=str, default='elu', help='Activation function to use for the model')
+    parser.add_argument('--num_epochs', type=int, default=10, help='Number of epochs to train the model')
+    parser.add_argument('--batch_size', type=int, default=32, help='Batch size for training')
+
+    # Add the arguments for the training
+    parser.add_argument('--learning_rate', type=float, default=0.001, help='Learning rate for the model')
+    parser.add_argument('--loss', type=str, default='mse', help='Loss function to use for the model')
+    parser.add_argument('--metrics', type=list_of_strings, default='rmse', help='Metrics to use for the model')
+    parser.add_argument('--optimizer', type=str, default='adam', help='Optimizer to use for the model')
+
+    # Add the arguments for saving the model 
+    parser.add_argument('--save_model', action='store_true', help='Save the model after training')
+    parser.add_argument('--model_path', type=str, default='/scratch/vishnupk/models/', help='Path to save the model')
+    parser.add_argument('--model_name', type=str, default='Transformer', help='Name of the model to save')
+    # cache operations 
+    parser.add_argument('--cache_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the cache directory') 
+    parser.add_argument('--cache', action='store_true', help='Use cache for the data') 
+
+    # No-go flag to skip the execution of the experiment 
+    parser.add_argument('--nogo', action='store_true', help='Skip the execution of the experiment') 
 
     return parser.parse_args()  
 
@@ -36,7 +79,8 @@ def build_run_name(args):
     This function builds the run name for the experiment. 
     The run name is used to identify the experiment in Weights and Biases. 
     '''
-    run_name = f"Transformer_{args.data_dir.split('/')[-1]}_{args.data_dir.split('/')[-2]}"
+    run_name = f"Transformer_{args.station_list[0]}_{args.start_time}_{args.end_time}"
+    run_name = run_name.replace(':', '_')
     
     return run_name
 
@@ -53,17 +97,300 @@ def build_run_tags(args):
         
     return tag_list 
 
+# Data Loading and Preprocessing 
+
+def get_all_Stations(args):
+    data = []
+    for station in args.station_list:
+        new_data = load_data(station)
+        new_data = new_data.set_coords('station')
+        data.append(new_data)
+
+    combined_data = xr.concat(data, dim = 'stationID') 
+
+    return combined_data     
+
+def load_data(station):
+    '''
+    @param: args: parser object that contains the paths to the data sources   
+    @return: radar_data, mesonet_data, radiometer_data 
+    
+    This function loads the data from the paths provided in the parser object. 
+    
+    '''
+    
+    # Check if the paths exist 
+    if not os.path.exists(args.radar_path):
+        raise ValueError(f"The radar path {args.radar_path} does not exist")
+    
+    
+    if not os.path.exists(args.mesonet_path):
+        raise ValueError(f"The mesonet path {args.mesonet_path} does not exist")
+    
+    
+    if not os.path.exists(args.radiometer_path):
+        raise ValueError(f"The radiometer path {args.radiometer_path} does not exist")
+    
+    
+    # Load the data from the paths, we will read the mesonet data first as these files have reference to radar data. 
+    mesonet_data = load_mesonet_data(station)
+    
+    # Add Time Encoding to the mesonet data 
+    mesonet_data = mesonet_data.assign(sin_time_of_day = np.sin(2*np.pi*mesonet_data.time_5M.dt.hour/24))
+    mesonet_data = mesonet_data.assign(cos_time_of_day = np.cos(2*np.pi*mesonet_data.time_5M.dt.hour/24)) 
+    mesonet_data = mesonet_data.assign(sin_day_of_year = np.sin(2*np.pi*mesonet_data.time_5M.dt.dayofyear/365)) 
+    mesonet_data = mesonet_data.assign(cos_day_of_year = np.cos(2*np.pi*mesonet_data.time_5M.dt.dayofyear/365))
+    
+    # # Load the radiometer data, this data is independent but we will merge the data with mesonet data to have even time slices. 
+    # radiometer_data = load_radiometer_data()
+    
+    # # Merge Mesonet and Radiometer data 
+    # liquid_data = get_radiometer_liquid(radiometer_data, mesonet_data.time_5M) 
+    
+    # # Add the liquid data to the mesonet data 
+    # mesonet_data = mesonet_data.assign(liquid = liquid_data) 
+    
+    return mesonet_data
+
+def load_mesonet_data(station):
+    '''
+    @param: args: parser object that contains the paths to the data sources 
+    @return: mesonet_data 
+    
+    This function loads the mesonet data from the path provided in the parser object.  
+    it handles data loading for multiple years and multiple files.  
+    '''
+    start_time = datetime.datetime.strptime(args.start_time, '%Y-%m-%d %H:%M:%S') 
+    end_time = datetime.datetime.strptime(args.end_time, '%Y-%m-%d %H:%M:%S') 
+
+    datasets = [] 
+    
+    
+    if(start_time.year == end_time.year):
+        count = range(start_time.year, start_time.year + 1)
+    else:
+        count = range(start_time.year, end_time.year)
+    
+    for year in count:
+            datasets.append(f'{args.mesonet_path}{year}/radar_{station}.nc')
+
+    print(datasets)
+    # check if all paths are valid, else remove them 
+    for path in datasets: 
+        if not check_path_for_xr(path): 
+            print(f'File Error: No data for {path} from datasets, removing it')
+            datasets.remove(path)
+
+    if len(datasets) == 0: 
+        print('No data found') 
+    elif len(datasets) == 1: 
+        mesonet_data = xr.open_dataset(datasets[0])
+    else:
+        mesonet_data = xr.open_mfdataset(datasets, combine='by_coords') 
+
+    # Time slice the data 
+    mesonet_data = mesonet_data.sel(time_5M=slice(start_time, end_time))
+    
+    
+    return mesonet_data
+
+def check_path_for_xr(path):
+    '''
+    @param: path: path to the file
+    @return: True/False 
+    
+    This function checks if the path is valid for xarray data loading. 
+    It is a subfunction for loading mesonet data. 
+    '''
+    try:
+        ds = xr.open_dataset(path)
+        return True
+    except:
+        return False
+
+def add_precip_rate(data):
+    '''
+
+    '''
+    temp_data = data.precip_total.diff('time_5M', label='lower')
+    temp_data = temp_data.fillna(0)
+    temp_data = temp_data.where(temp_data > 0, 0) 
+
+    data = data.assign(precip_rate = temp_data) 
+
+    return data
+
+def build_tf_dataset(data): 
+    '''
+    This function builds the tf dataset from the xarray data. 
+    It is used to convert the xarray data into a format that can be used by TensorFlow. 
+    '''
+    # Convert the xarray data to a pandas dataframe 
+    data = data.to_dataarray() 
+    data = data.transpose('time_5M', 'stationID', 'variable')  
+    print('Converted data to dataarray')
+    # convert all data to float32 
+    data = data.astype('float32') 
+
+    # pick a random station to mask for each example
+    examples, stations, variables = data.shape 
+    print('Picking random station to mask...')
+    dim0 = np.arange(examples)
+    a = np.random.randint(0, stations, size=(examples,))  
+
+    # mask the data for a random station
+    ## extract precip value 
+    print('Masking the data...')
+    y = data[:,:, -1].values 
+    y = y[dim0, a] # get the precip value for the station to be predicted 
+    print('Shape of y with dim0:', y.shape) 
+
+    # y = y.expand_dims(axis=-1)    
+    decoder = data[:, :, :2].values  # get the first two variables for the decoder (lat and lon for the station to be predicted)  
+    decoder = decoder[dim0, a] # get the lat and lon for the station to be predicted 
+    print('Shape of decoder with dim0:', decoder.shape) 
+
+    # mask the data for the station to be predicted
+    data[dim0, a, :-1] = np.nan
+
+    # Get the mask for the data 
+    mask = np.isnan(data[:, :, :-1]) 
+    data = np.nan_to_num(data) 
+    print('Converting data to tf dataset...') 
+    # Convert the data to a tf dataset
+    tf_dataset = tf.data.Dataset.from_tensor_slices(((data[:, :, :-1], decoder), y))
+    print('Converted data to tf dataset!')
+    return tf_dataset, mask
+
+def build_transformer_model(input_shape, num_heads,num_layers = 6, d_model=32):
+    inputs = keras.Input(shape=input_shape)
+    
+    encoder_inputs = inputs
+    decoder_inputs = inputs # Assuming the same input for both encoder and decoder for simplicity 
+
+
+    # Encoder
+    for i in range(num_layers):
+        encoder_inputs = TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+    
+    # Decoder
+    decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_inputs, encoder_inputs)
+    for i in range(num_layers):
+        # Decoder takes the encoder output as context
+        decoder_outputs= TransformerDecoder(num_heads=num_heads,intermediate_dim=d_model)(decoder_outputs, encoder_inputs)
+    
+    
+    inter_outputs = keras.layers.Dense(1)(decoder_outputs)  
+
+    #flatten the sequence dimension 
+    inter_outputs = keras.layers.Flatten()(inter_outputs) 
+    # output layer 
+    outputs = keras.layers.Dense(1)(inter_outputs) 
+    
+
+    model = keras.Model(inputs=inputs, outputs=outputs)
+    return model
+
+def build_model(args, encoder_input_shape, decoder_input_shape):
+    '''
+    This function builds the model for the experiment. 
+    It uses the arguments passed to the script to build the model. 
+    The model is a transformer model with the specified number of layers, heads and dimensions. 
+    '''
+    # Build the model
+
+    if args.model == 'Transformer':
+        model = build_transformer_model(input_shape=(5, 64), num_heads=4, d_model=128)
+    else:
+        raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
+    return model
+# Model Definition
+
+
+# Execute
+
 def execute_exp(args): 
     '''
     This function executes the experiment. 
     It loads the data, trains the model and evaluates the model. 
     '''
     # Load the data
-    data = xr.open_dataset(args.data_dir)
+
+    data = get_all_Stations(args)    
+    print('Data loaded successfully')
+
+    data = add_precip_rate(data)     
+    print('Precip rate added successfully')
+
+    # drop unwanted variables 
+    data = data.drop_vars(['time', 'reflectivity', 'precip', 'precip_total', 'precip_max_intensity'])
+
+    # build tf dataset from the data 
+    data, mask = build_tf_dataset(data) 
+
+    # # Check if the data is loaded correctly
+    # for x,y in data.take(1): 
+    #     print(x[0].shape)
+    #     print(x[1].shape)
+    #     print(y.shape)
+
+    #split the data into train, validation and test sets 
+    length = len(data) 
     
-    print(data) 
+    train_data = data.take(int(length*0.6)) 
+    val_data = data.skip(int(length*0.6)).take(int(length*0.2))    
+    test_data = data.skip(int(length*0.8))
+    print('Train data:', len(train_data))
+    print('Validation data:', len(val_data))
+    print('Test data:', len(test_data))
+
+
+    print('Data split successfully')
     
+    # Build the model
+    print('Building the model...')
+    for x,y in train_data.take(1): 
+        encoder_input_shape = x[0].shape
+        decoder_input_shape = x[1].shape
+
+    model = build_model(args, encoder_input_shape, decoder_input_shape)
+    print('Model built successfully')
+
+    #compile the model 
+    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.001), 
+                  loss='mse', 
+                  metrics=['rmse'])
+    print('Model compiled successfully')
+
+    # Train the model
+    history = model.fit(train_data,
+                        validation_data=val_data,
+                        epochs=args.num_epochs, 
+                        batch_size=args.batch_size, 
+                        verbose=1)
+    print('Model trained successfully')
+    # Save the model
+    if args.save_model:
+        model.save(os.path.join(args.model_path, args.model_name))
+        print('Model saved successfully')
+    
+    # Save the model weights
+    model.save_weights(os.path.join(args.model_path, args.model_name, 'weights.h5'))
+    print('Model weights saved successfully')
+
+    # Save the history
+    history_df = pd.DataFrame(history.history)
+    history_df.to_csv(os.path.join(args.model_path, args.model_name, 'history.csv'), index=False)
+    print('History saved successfully')
+ 
+    # Evaluate the model
+    loss, rmse = model.evaluate(test_data, verbose=1)
+    print('Model evaluated successfully')
+    print('Loss:', loss)
+    print('RMSE:', rmse)
+
     return None 
+
 
 # Program execution starts here 
 if __name__ == "__main__":
@@ -82,17 +409,17 @@ if __name__ == "__main__":
     #Initialize Weights and Biases 
     
     run_name = build_run_name(args)
-    tag_list = build_run_tags(args)
+    # tag_list = build_run_tags(args)
     
     print(run_name)
     
-    run = wandb.init(project='ZR', 
-               entity='ai2es',
+    run = wandb.init(entity='ai2es',     
+               project = 'MesoFormer',
                name=run_name, 
                dir='/scratch/vishnupk/wandb', 
                config=args,
                job_type='Test',
-               tags=tag_list
+               tags=['Transformer', 'MesoFormer', 'Test'],
                )
         
     # use GPU if available 
