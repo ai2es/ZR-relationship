@@ -143,4 +143,3 @@ class Transformer(keras.Model):
         x = self.final_layer(x)
         
         return x
-

@@ -6,8 +6,9 @@ import argparse
 import os 
 import wandb 
 import datetime
+import keras 
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
- 
+from Encoding import LatLonEmbedding 
 # Arguments
 
 def list_of_strings(arg):
@@ -262,13 +263,14 @@ def build_tf_dataset(data):
     print('Converted data to tf dataset!')
     return tf_dataset, mask
 
-def build_transformer_model(input_shape, num_heads,num_layers = 6, d_model=32):
-    inputs = keras.Input(shape=input_shape)
-    
-    encoder_inputs = inputs
-    decoder_inputs = inputs # Assuming the same input for both encoder and decoder for simplicity 
+def build_transformer_model(en_input_shape, de_input_shape, num_heads,num_layers = 6, d_model=64):
 
-
+    encoder_inputs = keras.Input(shape=en_input_shape, name='encoder_inputs')
+    decoder_inputs = keras.Input(shape=de_input_shape, name='decoder_inputs')
+    # NY STATE BORDERS:     "min_lat": 40.4772, "max_lat": 45.0153, "min_lng": -79.7624, "max_lng": -71.7517
+    # Embedding layer
+    encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(encoder_inputs) 
+    decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(decoder_inputs) 
     # Encoder
     for i in range(num_layers):
         encoder_inputs = TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
@@ -288,19 +290,27 @@ def build_transformer_model(input_shape, num_heads,num_layers = 6, d_model=32):
     outputs = keras.layers.Dense(1)(inter_outputs) 
     
 
-    model = keras.Model(inputs=inputs, outputs=outputs)
+    model = keras.Model(inputs=[encoder_inputs, decoder_inputs], outputs=outputs)
+    
     return model
 
-def build_model(args, encoder_input_shape, decoder_input_shape):
+def build_model(args, inputs):
     '''
     This function builds the model for the experiment. 
     It uses the arguments passed to the script to build the model. 
     The model is a transformer model with the specified number of layers, heads and dimensions. 
     '''
+
+    if isinstance(inputs, tuple): 
+        encoder_inputs = inputs[0].shape
+        decoder_inputs = inputs[1].shape
+    else:
+        input_shape = inputs.shape     
+
     # Build the model
 
     if args.model == 'Transformer':
-        model = build_transformer_model(input_shape=(5, 64), num_heads=4, d_model=128)
+        model = build_transformer_model(en_input_shape=encoder_inputs, de_input_shape=decoder_inputs, num_heads=4, d_model=128)
     else:
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
     return model
@@ -350,10 +360,7 @@ def execute_exp(args):
     # Build the model
     print('Building the model...')
     for x,y in train_data.take(1): 
-        encoder_input_shape = x[0].shape
-        decoder_input_shape = x[1].shape
-
-    model = build_model(args, encoder_input_shape, decoder_input_shape)
+        model = build_model(args, x)
     print('Model built successfully')
 
     #compile the model 
@@ -390,7 +397,6 @@ def execute_exp(args):
     print('RMSE:', rmse)
 
     return None 
-
 
 # Program execution starts here 
 if __name__ == "__main__":
