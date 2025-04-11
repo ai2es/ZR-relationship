@@ -5,6 +5,7 @@ import xarray as xr
 import argparse 
 import os 
 import wandb 
+from wandb.integration.keras import WandbMetricsLogger, WandbModelCheckpoint 
 import datetime
 import keras 
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
@@ -31,7 +32,7 @@ def create_parser():
     parser.add_argument('--mesonet_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the mesonet data')
     parser.add_argument('--radiometer_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
     parser.add_argument('--start_time', type=str, default='2020-01-01 00:00:00', help='Start time for the data')
-    parser.add_argument('--end_time', type=str, default='2020-02-01 00:00:00', help='End time for the data')
+    parser.add_argument('--end_time', type=str, default='2021-01-01 00:00:00', help='End time for the data')
     parser.add_argument('--station_list', type=list_of_strings, default='VOOR,DUAN,MEDU,SCHO,KIND', help='List of stations to use for training')
     
     # Add the arguments for the model 
@@ -42,7 +43,7 @@ def create_parser():
     parser.add_argument('--dff', type=int, default=512, help='Dimension of the feed forward network')
     parser.add_argument('--dropout_rate', type=float, default=0.1, help='Dropout rate for the model')
     parser.add_argument('--activation', type=str, default='elu', help='Activation function to use for the model')
-    parser.add_argument('--num_epochs', type=int, default=10, help='Number of epochs to train the model')
+    parser.add_argument('--num_epochs', type=int, default=1000, help='Number of epochs to train the model')
     parser.add_argument('--batch_size', type=int, default=32, help='Batch size for training')
 
     # Add the arguments for the training
@@ -219,6 +220,8 @@ def add_precip_rate(data):
 
     data = data.assign(precip_rate = temp_data) 
 
+    data = data.where(data.precip_rate > 0.1, drop=True)
+
     return data
 
 def build_tf_dataset(data): 
@@ -239,6 +242,9 @@ def build_tf_dataset(data):
     dim0 = np.arange(examples)
     a = np.random.randint(0, stations, size=(examples,))  
 
+    # Drop examples with precip rate less than 0.1 
+    # data = data.where(data.precip_rate > 0.1, drop=True) 
+
     # mask the data for a random station
     ## extract precip value 
     print('Masking the data...')
@@ -248,7 +254,8 @@ def build_tf_dataset(data):
 
     # y = y.expand_dims(axis=-1)    
     decoder = data[:, :, :2].values  # get the first two variables for the decoder (lat and lon for the station to be predicted)  
-    decoder = decoder[dim0, a] # get the lat and lon for the station to be predicted 
+    decoder = decoder[dim0, a]  # get the lat and lon for the station to be predicted 
+    decoder = np.expand_dims(decoder, axis=1)  # convert to rank 3 by adding a new axis
     print('Shape of decoder with dim0:', decoder.shape) 
 
     # mask the data for the station to be predicted
@@ -263,34 +270,43 @@ def build_tf_dataset(data):
     print('Converted data to tf dataset!')
     return tf_dataset, mask
 
-def build_transformer_model(en_input_shape, de_input_shape, num_heads,num_layers = 6, d_model=64):
+def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
 
-    encoder_inputs = keras.Input(shape=en_input_shape, name='encoder_inputs')
-    decoder_inputs = keras.Input(shape=de_input_shape, name='decoder_inputs')
+    print('Building the transformer model...')
+    print('Recieved shapes for encoder and decoder inputs as follows...') 
+    # print(en_input_shape, de_input_shape)
+
+    shape1 = sample_input[0].shape 
+    shape2 = sample_input[1].shape 
+    # print('Encoder input shape: ', shape1) 
+    # print('Decoder input shape: ', shape2) 
+    en_input = keras.Input(shape=(shape1), name='encoder_inputs')
+    de_input = keras.Input(shape=(shape2), name='decoder_inputs')
+
     # NY STATE BORDERS:     "min_lat": 40.4772, "max_lat": 45.0153, "min_lng": -79.7624, "max_lng": -71.7517
     # Embedding layer
-    encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(encoder_inputs) 
-    decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(decoder_inputs) 
+    encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(en_input) 
+    decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(de_input) 
     # Encoder
     for i in range(num_layers):
         encoder_inputs = TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
     
     # Decoder
     decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_inputs, encoder_inputs)
-    for i in range(num_layers):
+    for i in range(num_layers - 1):
         # Decoder takes the encoder output as context
         decoder_outputs= TransformerDecoder(num_heads=num_heads,intermediate_dim=d_model)(decoder_outputs, encoder_inputs)
     
     
-    inter_outputs = keras.layers.Dense(1)(decoder_outputs)  
+    # inter_outputs = keras.layers.Dense(1)(decoder_outputs)  
 
     #flatten the sequence dimension 
-    inter_outputs = keras.layers.Flatten()(inter_outputs) 
+    inter_outputs = keras.layers.Flatten()(decoder_outputs) 
     # output layer 
-    outputs = keras.layers.Dense(1)(inter_outputs) 
+    out = keras.layers.Dense(1)(inter_outputs) 
     
-
-    model = keras.Model(inputs=[encoder_inputs, decoder_inputs], outputs=outputs)
+    # A lot of confusion with encoder inputs and decoder inputs i is the encoder inputs and j is the decoder inputs 
+    model = keras.Model(inputs=[en_input, de_input], outputs=out) 
     
     return model
 
@@ -302,20 +318,18 @@ def build_model(args, inputs):
     '''
 
     if isinstance(inputs, tuple): 
-        encoder_inputs = inputs[0].shape
-        decoder_inputs = inputs[1].shape
+        print('Inputs are a tuple, Must be for the Transformer Architecture.. With encoder and decoder inputs') 
+
     else:
         input_shape = inputs.shape     
 
     # Build the model
 
     if args.model == 'Transformer':
-        model = build_transformer_model(en_input_shape=encoder_inputs, de_input_shape=decoder_inputs, num_heads=4, d_model=128)
+        model = build_transformer_model(inputs, num_heads=4, d_model=128)
     else:
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
     return model
-# Model Definition
-
 
 # Execute
 
@@ -366,30 +380,53 @@ def execute_exp(args):
     #compile the model 
     model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.001), 
                   loss='mse', 
-                  metrics=['rmse'])
+                  metrics=[tf.keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
+
+    print(model.summary())
+
+    # Training Data add shuffle and batch  
+    train_data = train_data.shuffle(buffer_size=1000).batch(args.batch_size) 
+    val_data = val_data.batch(args.batch_size) 
+
+    # A look at the DATA 
+    for x,y in train_data.take(1): 
+        print(x[0].shape)
+        print(x[1].shape)
+        print(y.shape) 
+
+    # Add early stopping 
+    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', patience=15, restore_best_weights=True) 
 
     # Train the model
     history = model.fit(train_data,
                         validation_data=val_data,
                         epochs=args.num_epochs, 
                         batch_size=args.batch_size, 
-                        verbose=1)
+                        verbose=1,
+                        callbacks=[early_stopping, 
+                                    WandbMetricsLogger(), 
+                                    WandbModelCheckpoint("models"),
+                                    ]) 
     print('Model trained successfully')
     # Save the model
     if args.save_model:
         model.save(os.path.join(args.model_path, args.model_name))
         print('Model saved successfully')
     
-    # Save the model weights
-    model.save_weights(os.path.join(args.model_path, args.model_name, 'weights.h5'))
-    print('Model weights saved successfully')
+    # # Save the model weights
+    # model.save_weights(os.path.join(args.model_path, args.model_name, 'model1.weights.h5'))
+    # print('Model weights saved successfully')
 
     # Save the history
     history_df = pd.DataFrame(history.history)
     history_df.to_csv(os.path.join(args.model_path, args.model_name, 'history.csv'), index=False)
     print('History saved successfully')
- 
+    
+    # test_data should be batched as well 
+    test_data = test_data.batch(1)
+
+
     # Evaluate the model
     loss, rmse = model.evaluate(test_data, verbose=1)
     print('Model evaluated successfully')

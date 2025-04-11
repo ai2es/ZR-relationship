@@ -45,6 +45,7 @@ class LatLonEmbedding(keras.layers.Layer):
         self.max_lon = max_lon
         self.min_lat = min_lat
         self.min_lon = min_lon
+        self.batch_norm = keras.layers.BatchNormalization()
     
     def positional_encoding(self, position, dimensionality):
         '''
@@ -61,15 +62,15 @@ class LatLonEmbedding(keras.layers.Layer):
         '''
         epsilon = 1e-6   
         # create n frequencies for the positional encoding 
-        w = 1/(np.arange(dimensionality//2, dtype=np.float32) + epsilon)
-        encodings = position * w 
+        w = 1/(tf.cast(tf.range(dimensionality//2, dtype=tf.float32), tf.float32) + epsilon)
+        encodings = tf.expand_dims(position, axis=-1) * tf.expand_dims(w, axis=0)
         # apply sin 
-        sines = np.sin(encodings) 
+        sines = tf.math.sin(encodings) 
         # apply cos
-        cosines = np.cos(encodings) 
-        pos_encoding = np.concatenate([sines, cosines], axis=-1) 
+        cosines = tf.math.cos(encodings) 
+        pos_encoding = tf.concat([sines, cosines], axis=-1) 
         # print('Postional encoding shape: ',pos_encoding.shape) 
-        # pos_encoding = np.expand_dims(pos_encoding, axis=0) 
+        # pos_encoding = tf.expand_dims(pos_encoding, axis=0) 
         return tf.cast(pos_encoding, dtype=tf.float32) 
 
     
@@ -82,19 +83,27 @@ class LatLonEmbedding(keras.layers.Layer):
         # Extract lat and lon from the inputs
         # considering they are tensors, we will use tensorflow specific toolkit? 
         # we can test with tensorflow.numpy and see if it works. 
-        batch_size, seq_length, data_shape = keras.ops.shape(inputs) 
+        input_shape  = keras.ops.shape(inputs) 
 
+        data_shape = input_shape[-1] 
+
+        # print('Input shape: ', input_shape) 
         # Extract lat and lon from the inputs 
-        lat = inputs[:, :, 0] 
-        lon = inputs[:, :, 1] 
+        lat = tf.gather(inputs, indices=0, axis=-1)
+        lon = tf.gather(inputs, indices=1, axis=-1)
 
         # Normalize lat and lon 
         lat = (lat - self.min_lat) / (self.max_lat - self.min_lat) 
         lon = (lon - self.min_lon) / (self.max_lon - self.min_lon) 
 
         # Expand the lat and lon to match the shape of the inputs    
-        lat = tf.expand_dims(lat, axis=-1) 
-        lon = tf.expand_dims(lon, axis=-1) 
+        # lat = tf.expand_dims(lat, axis=-1) 
+        # lon = tf.expand_dims(lon, axis=-1) 
+
+        # print('Lat shape: ', lat.shape)
+        # print('Lon shape: ', lon.shape) 
+
+        inputs = self.batch_norm(inputs)     
 
         # calculate the dimensionality of the model.
         dimensionality = self.d_model - data_shape
@@ -103,22 +112,23 @@ class LatLonEmbedding(keras.layers.Layer):
         padder = dimensionality % 4
         dimensionality = dimensionality - padder
 
-        # If not we will pad rest of the dimensions 
         if padder > 0:
-            inputs = tf.pad(inputs, [[0, 0], [0, 0], [0, padder]], constant_values=0)
+            padding = [[0, 0]] * (len(inputs.shape) - 1) + [[0, padder]]
+            inputs = tf.pad(inputs, padding, constant_values=0)
 
         # Check if the dimensionality is less than 2
         if dimensionality < 2:
-            raise ValueError('Not enough dimensions to add embedding to. Please provide greater number for the d_model parameter.')
+            raise ValueError('Not enough dimensions to add embedding to. Please provide greater number to the d_model parameter.')
         # Create the positional encoding 
         lat_pos_encoding = self.positional_encoding(lat, dimensionality//2)
         lon_pos_encoding = self.positional_encoding(lon, dimensionality//2)  
         # Concatenate lat and lon pos encoding with the data 
-
-        print(lat_pos_encoding.shape, lon_pos_encoding.shape) 
+        # print('Embedded Shapes')
+        # print(lat_pos_encoding.shape, lon_pos_encoding.shape) 
 
         concat_inputs = tf.concat([lat_pos_encoding, lon_pos_encoding, inputs], axis=-1)
-        
+        # print('Checking if the batch size is preserved: ') 
+        # print('Concatenated shape: ', concat_inputs.shape) 
         # Output will be of shape (batch_size, seq_length, d_model) 
         return concat_inputs
     
