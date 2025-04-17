@@ -139,3 +139,6 @@ tests/out/
 
 #Github workflow 
 .github/workflows/ 
+
+#test code 
+src/attention/test_code.py

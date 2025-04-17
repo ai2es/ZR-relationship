@@ -1,3 +1,4 @@
+import re
 import tensorflow as tf 
 import numpy as np 
 import pandas as pd 
@@ -27,10 +28,19 @@ def create_parser():
     '''
     parser = argparse.ArgumentParser(description='Train a Transformer model on mesonet dataset.', fromfile_prefix_chars='@') 
 
+    # paths 
     parser.add_argument('--data_dir', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Directory containing the dataset')
     parser.add_argument('--radar_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/', help='Path to the radar images')
     parser.add_argument('--mesonet_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the mesonet data')
     parser.add_argument('--radiometer_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
+    
+    # # local paths 
+    # parser.add_argument('--data_dir', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Directory containing the dataset')
+    # parser.add_argument('--radar_path', type=str, default='/mnt/z/vishnupk/mesonet/radar_images/', help='Path to the radar images')
+    # parser.add_argument('--mesonet_path', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Path to the mesonet data')
+    # parser.add_argument('--radiometer_path', type=str, default='/mnt/z/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
+
+    # start and end time 
     parser.add_argument('--start_time', type=str, default='2020-01-01 00:00:00', help='Start time for the data')
     parser.add_argument('--end_time', type=str, default='2021-01-01 00:00:00', help='End time for the data')
     parser.add_argument('--station_list', type=list_of_strings, default='VOOR,DUAN,MEDU,SCHO,KIND', help='List of stations to use for training')
@@ -47,10 +57,12 @@ def create_parser():
     parser.add_argument('--batch_size', type=int, default=32, help='Batch size for training')
 
     # Add the arguments for the training
-    parser.add_argument('--learning_rate', type=float, default=0.001, help='Learning rate for the model')
+    parser.add_argument('--learning_rate', type=float, default=0.0001, help='Learning rate for the model')
     parser.add_argument('--loss', type=str, default='mse', help='Loss function to use for the model')
     parser.add_argument('--metrics', type=list_of_strings, default='rmse', help='Metrics to use for the model')
     parser.add_argument('--optimizer', type=str, default='adam', help='Optimizer to use for the model')
+    parser.add_argument('--steps_per_epoch', type=int, default=100, help='Steps per epoch for training') 
+    parser.add_argument('--patience', type=int, default=50, help='Patience for early stopping')
 
     # Add the arguments for saving the model 
     parser.add_argument('--save_model', action='store_true', help='Save the model after training')
@@ -212,19 +224,103 @@ def check_path_for_xr(path):
 
 def add_precip_rate(data):
     '''
+    @param: data: xarray data 
+    @return: data with precip rate added 
 
+    This function adds the precip rate to the data. 
     '''
     temp_data = data.precip_total.diff('time_5M', label='lower')
     temp_data = temp_data.fillna(0)
-    temp_data = temp_data.where(temp_data > 0, 0) 
+    temp_data = temp_data.where(temp_data > 0, temp_data, 0) 
 
     data = data.assign(precip_rate = temp_data) 
 
-    data = data.where(data.precip_rate > 0.1, drop=True)
+    # Drop if precip rate is nan 
+    data = data.where(data.precip_rate.notnull(), drop=True) 
+    
+    # # Drop the data with precip rate less than 0.1 
+    # data = data.where(data.precip_rate > 0.1, drop=True)
+    print(data)
 
     return data
 
-def build_tf_dataset(data): 
+def filter_nonzero_y(inputs,y):
+    '''
+    This function filters the data to remove the rows where the target variable is zero.
+    It is used to remove the rows where the target variable is zero. 
+    '''
+    return tf.not_equal(y, 0) 
+
+
+def build_tf_dataset(data):
+    '''
+    This function builds the tf dataset from the xarray data.
+    It is used to convert the xarray data into a format that can be used by TensorFlow.
+    '''
+    # Convert the xarray data to a pandas dataframe
+    data = data.to_dataarray()
+    data = data.transpose('time_5M', 'stationID', 'variable')
+    print('Converted data to dataarray')
+    # convert all data to float16 to save memory
+    data = data.astype('float16')
+
+    # pick a random station to mask for each example
+    examples, stations, v = data.shape
+    print('Picking random station to mask...')
+    dim0 = np.arange(examples)
+    a = np.random.randint(0, stations, size=(examples,))
+
+    # Drop examples with precip rate less than 0.1
+    # data = data.where(data.precip_rate > 0.1, drop=True)
+
+    # mask the data for a random station
+    ## extract precip value
+    print('Masking the data...')
+    y = data[:,:, -1].values.astype('float32') # Keep target as float32
+    y = y[dim0, a] # get the precip value for the station to be predicted
+    print('Shape of y with dim0:', y.shape)
+
+    # y = y.expand_dims(axis=-1)
+    decoder = data[:, :, :2].values.astype('float32')  # get the first two variables for the decoder (lat and lon for the station to be predicted)
+    decoder = decoder[dim0, a]  # get the lat and lon for the station to be predicted
+    decoder = np.expand_dims(decoder, axis=1)  # convert to rank 3 by adding a new axis
+    print('Shape of decoder with dim0:', decoder.shape)
+
+    # Optimized masking operation
+    mask_indices = xr.DataArray(a, dims=['time_5M'])
+    stations_dim = data.dims[1] # 'stationID' is the second dimension after transpose
+    masked_stations = xr.DataArray(np.arange(data.sizes[stations_dim]), dims=[stations_dim])
+
+    # Create a boolean mask where True indicates the station to be masked
+    mask = (masked_stations == mask_indices)
+
+    # Expand the mask to have the same dimensions as data (excluding the last variable)
+    expanded_mask = mask.expand_dims({'variable': data['variable'].values[:-1]})
+
+    # Convert the DataArray to float and then apply the mask by setting values to NaN
+    data_masked = data[:, :, :-1].astype(np.float16).where(~expanded_mask, np.nan)
+
+    # Replace the original data (excluding the last variable) with the masked version
+    data[:, :, :-1] = data_masked.values
+
+    # Get the mask for the data
+    mask = np.isnan(data[:, :, :-1])
+    data = np.nan_to_num(data)
+
+    # Check the data for NaN values and drop them
+    data = data.astype('float32')
+    # Check if there are any NaN values in the data
+    if np.isnan(data).any():
+        print('Data contains NaN values')
+    else:
+        print('Data does not contain NaN values')
+    print('Converting data to tf dataset...')
+    # Convert the data to a tf dataset
+    tf_dataset = tf.data.Dataset.from_tensor_slices(((data[:, :, :-1], decoder), y))
+    print('Converted data to tf dataset!')
+    return tf_dataset, mask
+
+def build_tf_dataset_old(data): 
     '''
     This function builds the tf dataset from the xarray data. 
     It is used to convert the xarray data into a format that can be used by TensorFlow. 
@@ -237,7 +333,7 @@ def build_tf_dataset(data):
     data = data.astype('float32') 
 
     # pick a random station to mask for each example
-    examples, stations, variables = data.shape 
+    examples, stations, v = data.shape 
     print('Picking random station to mask...')
     dim0 = np.arange(examples)
     a = np.random.randint(0, stations, size=(examples,))  
@@ -264,11 +360,24 @@ def build_tf_dataset(data):
     # Get the mask for the data 
     mask = np.isnan(data[:, :, :-1]) 
     data = np.nan_to_num(data) 
+
+    # Check the data for NaN values and drop them 
+    data = data.astype('float32')
+    # Check if there are any NaN values in the data
+    if np.isnan(data).any():
+        print('Data contains NaN values')
+    else:
+        print('Data does not contain NaN values')
+
+
     print('Converting data to tf dataset...') 
     # Convert the data to a tf dataset
     tf_dataset = tf.data.Dataset.from_tensor_slices(((data[:, :, :-1], decoder), y))
     print('Converted data to tf dataset!')
     return tf_dataset, mask
+
+
+# Model Building 
 
 def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
 
@@ -280,30 +389,46 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     shape2 = sample_input[1].shape 
     # print('Encoder input shape: ', shape1) 
     # print('Decoder input shape: ', shape2) 
+    
     en_input = keras.Input(shape=(shape1), name='encoder_inputs')
     de_input = keras.Input(shape=(shape2), name='decoder_inputs')
 
+    #print the actual input 
+    tf.print('Encoder input: ', en_input) 
+    tf.print('Decoder input: ', de_input) 
     # NY STATE BORDERS:     "min_lat": 40.4772, "max_lat": 45.0153, "min_lng": -79.7624, "max_lng": -71.7517
     # Embedding layer
     encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(en_input) 
     decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(de_input) 
     # Encoder
+    en_attn = []
+
+    # Encoder takes the decoder output as context
     for i in range(num_layers):
-        encoder_inputs = TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+        encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+        # attn_score = encoder_inputs[1] 
+        # encoder_inputs = encoder_inputs[0] 
+        # en_attn.append(attn_score) 
+        # print('Encoder layer:', i+1)
+        # print(attn_scores)
     
     # Decoder
     decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_inputs, encoder_inputs)
+    # print('Decoder layer:', 1) 
+    # print(attn_scores) 
+
     for i in range(num_layers - 1):
         # Decoder takes the encoder output as context
         decoder_outputs= TransformerDecoder(num_heads=num_heads,intermediate_dim=d_model)(decoder_outputs, encoder_inputs)
-    
+        # print('Decoder layer:', i+2) 
+        # print(attn_scores) 
     
     # inter_outputs = keras.layers.Dense(1)(decoder_outputs)  
 
     #flatten the sequence dimension 
     inter_outputs = keras.layers.Flatten()(decoder_outputs) 
     # output layer 
-    out = keras.layers.Dense(1)(inter_outputs) 
+    out = keras.layers.Dense(1, activation='linear')(inter_outputs) 
     
     # A lot of confusion with encoder inputs and decoder inputs i is the encoder inputs and j is the decoder inputs 
     model = keras.Model(inputs=[en_input, de_input], outputs=out) 
@@ -329,7 +454,37 @@ def build_model(args, inputs):
         model = build_transformer_model(inputs, num_heads=4, d_model=128)
     else:
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
+
     return model
+
+
+# Loss Function 
+
+def masked_mse(y_true, y_pred):
+    """
+    Calculates Mean Squared Error ignoring NaN values in y_true.
+    """
+    # Ensure y_true is float32, as NaNs are usually floats
+    y_true = tf.cast(y_true, tf.float32)
+    y_pred = tf.cast(y_pred, tf.float32)
+
+    # Create a mask to ignore NaNs in y_true
+    mask = tf.math.is_finite(y_true)
+    # Calculate squared error only for non-NaN values
+    # Use tf.where to avoid potential NaN results from (NaN - value)
+    squared_error = tf.square(tf.where(mask, y_pred - y_true, tf.zeros_like(y_pred)))
+
+    # Calculate the number of non-NaN elements
+    num_valid = tf.reduce_sum(mask)
+
+    # Calculate the sum of squared errors over valid elements
+    sum_squared_error = tf.reduce_sum(squared_error)
+
+    # Calculate the mean squared error, avoiding division by zero
+    # Add a small epsilon for numerical stability if num_valid could be zero
+    mean_error = sum_squared_error / tf.maximum(num_valid, 1e-9)
+
+    return mean_error
 
 # Execute
 
@@ -358,15 +513,20 @@ def execute_exp(args):
     #     print(x[1].shape)
     #     print(y.shape)
 
+    data = data.filter(filter_nonzero_y) 
     #split the data into train, validation and test sets 
-    length = len(data) 
-    
+    length = 0
+    for _ in data:
+        length += 1
+    print(f'Length of filtered dataset: {length}')
+
     train_data = data.take(int(length*0.6)) 
     val_data = data.skip(int(length*0.6)).take(int(length*0.2))    
     test_data = data.skip(int(length*0.8))
-    print('Train data:', len(train_data))
-    print('Validation data:', len(val_data))
-    print('Test data:', len(test_data))
+
+    # print('Train data:', len(train_data))
+    # print('Validation data:', len(val_data))
+    # print('Test data:', len(test_data))
 
 
     print('Data split successfully')
@@ -378,7 +538,7 @@ def execute_exp(args):
     print('Model built successfully')
 
     #compile the model 
-    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=0.001), 
+    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.learning_rate, clipnorm=0.1),  
                   loss='mse', 
                   metrics=[tf.keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
@@ -386,7 +546,7 @@ def execute_exp(args):
     print(model.summary())
 
     # Training Data add shuffle and batch  
-    train_data = train_data.shuffle(buffer_size=1000).batch(args.batch_size) 
+    train_data = train_data.shuffle(buffer_size=1000).batch(args.batch_size).repeat() 
     val_data = val_data.batch(args.batch_size) 
 
     # A look at the DATA 
@@ -396,17 +556,18 @@ def execute_exp(args):
         print(y.shape) 
 
     # Add early stopping 
-    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', patience=15, restore_best_weights=True) 
+    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', patience=args.patience, restore_best_weights=True) 
 
     # Train the model
     history = model.fit(train_data,
                         validation_data=val_data,
                         epochs=args.num_epochs, 
                         batch_size=args.batch_size, 
+                        steps_per_epoch=args.steps_per_epoch, 
                         verbose=1,
                         callbacks=[early_stopping, 
                                     WandbMetricsLogger(), 
-                                    WandbModelCheckpoint("models"),
+                                    # WandbModelCheckpoint("models"),
                                     ]) 
     print('Model trained successfully')
     # Save the model
@@ -450,7 +611,6 @@ if __name__ == "__main__":
     
     
     #Initialize Weights and Biases 
-    
     run_name = build_run_name(args)
     # tag_list = build_run_tags(args)
     

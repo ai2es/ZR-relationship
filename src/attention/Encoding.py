@@ -64,6 +64,9 @@ class LatLonEmbedding(keras.layers.Layer):
         # create n frequencies for the positional encoding 
         w = 1/(tf.cast(tf.range(dimensionality//2, dtype=tf.float32), tf.float32) + epsilon)
         encodings = tf.expand_dims(position, axis=-1) * tf.expand_dims(w, axis=0)
+        # scale encodings by 1000 
+        encodings = encodings * 1000 
+
         # apply sin 
         sines = tf.math.sin(encodings) 
         # apply cos
