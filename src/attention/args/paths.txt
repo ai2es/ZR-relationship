@@ -1,0 +1,7 @@
+--data_dir=/home/vishnupk/ai2es/vishnupk/mesonet/radar/
+--radar_path=/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/
+--mesonet_path=/home/vishnupk/ai2es/vishnupk/mesonet/radar/
+--radiometer_path=/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/
+--save_model
+--model_path=/scratch/vishnupk/models/
+--model_name=Transformer

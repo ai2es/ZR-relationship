@@ -1,16 +1,22 @@
+import os 
+os.environ["CUDA_VISIBLE_DEVICES"] = '0,1'  # Enable Multiple GPUS
+
 import re
 import tensorflow as tf 
 import numpy as np 
 import pandas as pd 
 import xarray as xr 
 import argparse 
-import os 
 import wandb 
 from wandb.integration.keras import WandbMetricsLogger, WandbModelCheckpoint 
 import datetime
 import keras 
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
 from Encoding import LatLonEmbedding 
+import matplotlib.pyplot as plt 
+
+from utils import get_next_experiment_number
+
 # Arguments
 
 def list_of_strings(arg):
@@ -29,16 +35,16 @@ def create_parser():
     parser = argparse.ArgumentParser(description='Train a Transformer model on mesonet dataset.', fromfile_prefix_chars='@') 
 
     # paths 
-    parser.add_argument('--data_dir', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Directory containing the dataset')
-    parser.add_argument('--radar_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/', help='Path to the radar images')
-    parser.add_argument('--mesonet_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the mesonet data')
-    parser.add_argument('--radiometer_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
+    # parser.add_argument('--data_dir', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Directory containing the dataset')
+    # parser.add_argument('--radar_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/', help='Path to the radar images')
+    # parser.add_argument('--mesonet_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the mesonet data')
+    # parser.add_argument('--radiometer_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
     
     # # local paths 
-    # parser.add_argument('--data_dir', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Directory containing the dataset')
-    # parser.add_argument('--radar_path', type=str, default='/mnt/z/vishnupk/mesonet/radar_images/', help='Path to the radar images')
-    # parser.add_argument('--mesonet_path', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Path to the mesonet data')
-    # parser.add_argument('--radiometer_path', type=str, default='/mnt/z/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
+    parser.add_argument('--data_dir', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Directory containing the dataset')
+    parser.add_argument('--radar_path', type=str, default='/mnt/z/vishnupk/mesonet/radar_images/', help='Path to the radar images')
+    parser.add_argument('--mesonet_path', type=str, default='/mnt/z/vishnupk/mesonet/radar/', help='Path to the mesonet data')
+    parser.add_argument('--radiometer_path', type=str, default='/mnt/z/vishnupk/mesonet/radiometer/', help='Path to the radiometer data')
 
     # start and end time 
     parser.add_argument('--start_time', type=str, default='2020-01-01 00:00:00', help='Start time for the data')
@@ -47,14 +53,14 @@ def create_parser():
     
     # Add the arguments for the model 
     parser.add_argument('--model', type=str, default='Transformer', help='Model to use for training')
-    parser.add_argument('--num_layers', type=int, default=4, help='Number of layers in the model')
+    parser.add_argument('--num_layers', type=int, default=6, help='Number of layers in the model')
     parser.add_argument('--num_heads', type=int, default=4, help='Number of heads in the model')
     parser.add_argument('--d_model', type=int, default=128, help='Dimension of the model')
     parser.add_argument('--dff', type=int, default=512, help='Dimension of the feed forward network')
     parser.add_argument('--dropout_rate', type=float, default=0.1, help='Dropout rate for the model')
     parser.add_argument('--activation', type=str, default='elu', help='Activation function to use for the model')
     parser.add_argument('--num_epochs', type=int, default=1000, help='Number of epochs to train the model')
-    parser.add_argument('--batch_size', type=int, default=32, help='Batch size for training')
+    parser.add_argument('--batch_size', type=int, default=128, help='Batch size for training')
 
     # Add the arguments for the training
     parser.add_argument('--learning_rate', type=float, default=0.0001, help='Learning rate for the model')
@@ -62,7 +68,7 @@ def create_parser():
     parser.add_argument('--metrics', type=list_of_strings, default='rmse', help='Metrics to use for the model')
     parser.add_argument('--optimizer', type=str, default='adam', help='Optimizer to use for the model')
     parser.add_argument('--steps_per_epoch', type=int, default=100, help='Steps per epoch for training') 
-    parser.add_argument('--patience', type=int, default=50, help='Patience for early stopping')
+    parser.add_argument('--patience', type=int, default=20, help='Patience for early stopping')
 
     # Add the arguments for saving the model 
     parser.add_argument('--save_model', action='store_true', help='Save the model after training')
@@ -71,6 +77,9 @@ def create_parser():
     # cache operations 
     parser.add_argument('--cache_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the cache directory') 
     parser.add_argument('--cache', action='store_true', help='Use cache for the data') 
+
+    # Experiment control 
+    parser.add_argument('--experiment_number', type=int, default=0, help='Experiment Number for logging')
 
     # No-go flag to skip the execution of the experiment 
     parser.add_argument('--nogo', action='store_true', help='Skip the execution of the experiment') 
@@ -92,9 +101,16 @@ def build_run_name(args):
     '''
     This function builds the run name for the experiment. 
     The run name is used to identify the experiment in Weights and Biases. 
-    '''
-    run_name = f"Transformer_{args.station_list[0]}_{args.start_time}_{args.end_time}"
+    It uses the experiment number, model name, start time and end time to build the run name.
+   '''
+    # Check if the experiment number file exists, if not create it 
+    experiment_number = get_next_experiment_number('experiment_number.txt') 
+ 
+    # build the run name
+    run_name = f"{experiment_number}_Transformer_{args.station_list[0]}_{args.start_time}_{args.end_time}"
     run_name = run_name.replace(':', '_')
+
+    args.experiment_number = experiment_number   
     
     return run_name
 
@@ -251,6 +267,12 @@ def filter_nonzero_y(inputs,y):
     '''
     return tf.not_equal(y, 0) 
 
+def filter_zero_y(inputs,y):
+    '''
+    This function filters the data to remove the rows where the target variable is zero.
+    It is used to remove the rows where the target variable is zero. 
+    '''
+    return tf.equal(y, 0)
 
 def build_tf_dataset(data):
     '''
@@ -261,6 +283,7 @@ def build_tf_dataset(data):
     data = data.to_dataarray()
     data = data.transpose('time_5M', 'stationID', 'variable')
     print('Converted data to dataarray')
+
     # convert all data to float16 to save memory
     data = data.astype('float16')
 
@@ -316,11 +339,13 @@ def build_tf_dataset(data):
         print('Data does not contain NaN values')
     print('Converting data to tf dataset...')
     # Convert the data to a tf dataset
-    tf_dataset = tf.data.Dataset.from_tensor_slices(((data[:, :, :-1], decoder), y))
+    tf_dataset = tf.data.Dataset.from_tensor_slices(((data[:, :, :-1], decoder), y)) # converting to numpy array? 
+    # tf.data.Dataset.gen 
+
     print('Converted data to tf dataset!')
     return tf_dataset, mask
 
-def build_tf_dataset_old(data): 
+def build_tf_dataset_v1(data): 
     '''
     This function builds the tf dataset from the xarray data. 
     It is used to convert the xarray data into a format that can be used by TensorFlow. 
@@ -393,13 +418,15 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     en_input = keras.Input(shape=(shape1), name='encoder_inputs')
     de_input = keras.Input(shape=(shape2), name='decoder_inputs')
 
-    #print the actual input 
-    tf.print('Encoder input: ', en_input) 
-    tf.print('Decoder input: ', de_input) 
     # NY STATE BORDERS:     "min_lat": 40.4772, "max_lat": 45.0153, "min_lng": -79.7624, "max_lng": -71.7517
     # Embedding layer
     encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(en_input) 
     decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(de_input) 
+    
+    # Add Dense layers instead of embedding layer 
+    # encoder_inputs = keras.layers.Dense(d_model)(en_input) 
+    # decoder_inputs = keras.layers.Dense(d_model)(de_input) 
+
     # Encoder
     en_attn = []
 
@@ -428,9 +455,11 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     #flatten the sequence dimension 
     inter_outputs = keras.layers.Flatten()(decoder_outputs) 
     # output layer 
-    out = keras.layers.Dense(1, activation='linear')(inter_outputs) 
-    
-    # A lot of confusion with encoder inputs and decoder inputs i is the encoder inputs and j is the decoder inputs 
+    out = keras.layers.Dense(1, activation='elu')(inter_outputs) 
+
+    #ELU + 1 
+    out = out + 1 
+
     model = keras.Model(inputs=[en_input, de_input], outputs=out) 
     
     return model
@@ -451,7 +480,7 @@ def build_model(args, inputs):
     # Build the model
 
     if args.model == 'Transformer':
-        model = build_transformer_model(inputs, num_heads=4, d_model=128)
+        model = build_transformer_model(inputs, num_heads=args.num_heads, d_model=args.d_model, num_layers=args.num_layers) 
     else:
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
 
@@ -471,7 +500,7 @@ def masked_mse(y_true, y_pred):
     # Create a mask to ignore NaNs in y_true
     mask = tf.math.is_finite(y_true)
     # Calculate squared error only for non-NaN values
-    # Use tf.where to avoid potential NaN results from (NaN - value)
+
     squared_error = tf.square(tf.where(mask, y_pred - y_true, tf.zeros_like(y_pred)))
 
     # Calculate the number of non-NaN elements
@@ -483,6 +512,22 @@ def masked_mse(y_true, y_pred):
     # Calculate the mean squared error, avoiding division by zero
     # Add a small epsilon for numerical stability if num_valid could be zero
     mean_error = sum_squared_error / tf.maximum(num_valid, 1e-9)
+
+    return mean_error
+
+def weighted_mse(y_true, y_pred):
+    """
+    Calculates Mean Squared Error with weights.
+
+    """
+    # weights between 0 to 1 based on max precip rate of 5 mm/hr 
+    weights = tf.where(y_true > 5, y_true / 5.0, 1.0) 
+
+    #compute the squared error 
+    squared_error = tf.square(y_pred - y_true) * (1.000001 - weights)
+
+    # calculate the mean error 
+    mean_error = tf.reduce_mean(squared_error) 
 
     return mean_error
 
@@ -505,7 +550,7 @@ def execute_exp(args):
     data = data.drop_vars(['time', 'reflectivity', 'precip', 'precip_total', 'precip_max_intensity'])
 
     # build tf dataset from the data 
-    data, mask = build_tf_dataset(data) 
+    tf_dataset, mask = build_tf_dataset(data) 
 
     # # Check if the data is loaded correctly
     # for x,y in data.take(1): 
@@ -513,16 +558,31 @@ def execute_exp(args):
     #     print(x[1].shape)
     #     print(y.shape)
 
-    data = data.filter(filter_nonzero_y) 
-    #split the data into train, validation and test sets 
+    # inference_dataset is all_data including 0's 
+    inference_dataset = tf_dataset 
+
+    # all non zeros in tf_dataset and zeros in zero_dataset 
+    tf_dataset = tf_dataset.filter(filter_nonzero_y) 
+    zero_dataset = tf_dataset.filter(filter_zero_y)
+
+    # take some samples of zeros from the zero_dataset 
+    zero_dataset = zero_dataset.take(1000) 
+
+    #combine the two datasets 
+    tf_dataset = tf_dataset.concatenate(zero_dataset) 
+    print('Filtered the dataset successfully')
+
+    tf_dataset =tf_dataset.shuffle(buffer_size=1000)
+    #split the data into train, validation and test sets to avoid multiple data iterations.
     length = 0
-    for _ in data:
+    for _ in tf_dataset:
         length += 1
     print(f'Length of filtered dataset: {length}')
 
-    train_data = data.take(int(length*0.6)) 
-    val_data = data.skip(int(length*0.6)).take(int(length*0.2))    
-    test_data = data.skip(int(length*0.8))
+    # Split in xarray/pandas 
+    train_data = tf_dataset.take(int(length*0.6)) 
+    val_data = tf_dataset.skip(int(length*0.6)).take(int(length*0.2))    
+    test_data = tf_dataset.skip(int(length*0.8))
 
     # print('Train data:', len(train_data))
     # print('Validation data:', len(val_data))
@@ -539,7 +599,8 @@ def execute_exp(args):
 
     #compile the model 
     model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.learning_rate, clipnorm=0.1),  
-                  loss='mse', 
+                  # loss=args.loss, 
+                  loss=weighted_mse,
                   metrics=[tf.keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
 
@@ -564,29 +625,42 @@ def execute_exp(args):
                         epochs=args.num_epochs, 
                         batch_size=args.batch_size, 
                         steps_per_epoch=args.steps_per_epoch, 
+                        validation_steps=100,
+                        shuffle=True,
                         verbose=1,
                         callbacks=[early_stopping, 
                                     WandbMetricsLogger(), 
                                     # WandbModelCheckpoint("models"),
                                     ]) 
     print('Model trained successfully')
-    # Save the model
-    if args.save_model:
-        model.save(os.path.join(args.model_path, args.model_name))
-        print('Model saved successfully')
     
+    history_df = pd.DataFrame(history.history)
+
+    
+    # Save the model and history 
+    if args.save_model:
+        try:
+            # Save the model 
+            model.save(os.path.join(args.model_path, args.model_name, f'{args.model_name}_{args.experiment_number}.keras'))
+            print('Model saved successfully')
+            
+            # Save the history
+            history_df.to_csv(os.path.join(args.model_path, args.model_name, f'{args.model_name}_{args.experiment_number}_history.csv'), index=False)
+            print('History saved successfully')
+        except Exception as e:
+            print(f"Error saving model or history: {e}")
+            print('Model or history not saved, continuing with the experiment Inference')  
+            pass 
+
     # # Save the model weights
     # model.save_weights(os.path.join(args.model_path, args.model_name, 'model1.weights.h5'))
     # print('Model weights saved successfully')
 
     # Save the history
-    history_df = pd.DataFrame(history.history)
-    history_df.to_csv(os.path.join(args.model_path, args.model_name, 'history.csv'), index=False)
-    print('History saved successfully')
+    
     
     # test_data should be batched as well 
     test_data = test_data.batch(1)
-
 
     # Evaluate the model
     loss, rmse = model.evaluate(test_data, verbose=1)
@@ -594,7 +668,61 @@ def execute_exp(args):
     print('Loss:', loss)
     print('RMSE:', rmse)
 
+    # Make plots 
+
+    # sample some examples from the inference dataset 
+    # inference_dataset = inference_dataset.take(1000)
+
+    # prepare data for a temporal plot                                                                      
+    model_predictions = model.predict(inference_dataset.batch(args.batch_size)) 
+    print(model_predictions.shape) 
+    actual_data = inference_dataset.map(lambda x, y: y) 
+    actual_data = np.array(list(actual_data)) 
+    #replace negative precip_rate with 0 
+    actual_data = np.where(actual_data < 0, 0, actual_data) 
+    print(actual_data.shape) 
+
+    # Convert data to 1D array 
+    model_predictions = model_predictions.flatten() 
+    actual_data = actual_data.flatten() 
+
+    # build a dataframe with actual and predicted data 
+    pd.DataFrame(np.column_stack((actual_data, model_predictions)), columns=['Actual', 'Predicted']).to_csv(f'predictions/TR_{args.experiment_number}.csv', index=False)
+    print('Dataframe saved successfully')  
+
+    # plot the data 
+    temporal_plot(actual_data, model_predictions) 
+
     return None 
+
+# Inference/ Vizualization 
+
+def temporal_plot(data, model_predictions):
+    '''
+    This function plots the data and the model predictions. 
+    It is used to visualize the results of the model. 
+    '''
+    plt.figure(figsize=(10, 6)) 
+    plt.title('Model Predictions vs Actual Data') 
+    plt.xlabel('Time') 
+    plt.ylabel('Precip Rate') 
+    plt.plot(data, label='Actual Data') 
+    plt.plot(model_predictions, label='Model Predictions')
+    plt.legend() 
+    fig = plt.gcf() 
+
+    # upload the plot to wandb 
+    try:
+        wandb.log({"model_predictions": wandb.Image(fig)}) 
+    except:
+        plt.savefig('model_predictions.png') 
+        wandb.log({"model_predictions": wandb.Image('model_predictions.png')})
+
+    plt.close()
+    print('Plots saved to wandb successfully') 
+
+    return None
+
 
 # Program execution starts here 
 if __name__ == "__main__":
@@ -621,21 +749,25 @@ if __name__ == "__main__":
                name=run_name, 
                dir='/scratch/vishnupk/wandb', 
                config=args,
-               job_type='Test',
-               tags=['Transformer', 'MesoFormer', 'Test'],
+               job_type='Evaluation',
+               tags=['Transformer', 'MesoFormer', 'Train'],
                )
         
     # use GPU if available 
-    gpus = tf.config.list_physical_devices('GPU')
-    if gpus:
-    # Restrict TensorFlow to only use the first GPU
-        try:
-            tf.config.set_visible_devices(gpus[0], 'GPU')
-            logical_gpus = tf.config.list_logical_devices('GPU')
-            print(len(gpus), "Physical GPUs,", len(logical_gpus), "Logical GPU")
-        except RuntimeError as e:
-            # Visible devices must be set before GPUs have been initialized
-            print(e)
+    if "CUDA_VISIBLE_DEVICES" not in os.environ.keys():
+        tf.config.set_visible_devices([], 'GPU')
+        print('NO VISIBLE DEVICES!!!!')
+
+    # GPU check
+    visible_devices = tf.config.get_visible_devices('GPU') 
+    n_visible_devices = len(visible_devices)
+    print('GPUS:', visible_devices)
+    if n_visible_devices > 0:
+        for device in visible_devices:
+            tf.config.experimental.set_memory_growth(device, True)
+        print('We have %d GPUs\n'%n_visible_devices)
+    else:
+        print('NO GPU')
     
     if not args.nogo:
         # Run the model

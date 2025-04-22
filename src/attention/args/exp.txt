@@ -1,0 +1,9 @@
+--learning_rate=0.0001
+--metrics=rmse
+--steps_per_epoch=100
+--patience=50
+--num_epochs=1000
+--save_model
+--start_time=2020-01-01 00:00:00
+--end_time=2021-01-01 00:00:00
+--station_list=VOOR,DUAN,MEDU,SCHO,KIND,BRON,CROG,WANT,SOUT,DOVE
