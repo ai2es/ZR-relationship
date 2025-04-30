@@ -15,6 +15,7 @@ def get_next_experiment_number(filepath='file.txt'):
             f.seek(0)
             f.write(str(experiment_number))
             f.truncate()
+            f.close() 
         return experiment_number
 
     except Exception as e:

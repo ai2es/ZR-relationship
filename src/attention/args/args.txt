@@ -1,8 +1,9 @@
 --model=Transformer
 --num_layers=6
 --num_heads=4
---d_model=128
+--d_model=256
 --dff=512
---dropout_rate=0.1
+--dropout_rate=0.25
 --activation=elu
---batch_size=1024
+--batch_size=128
+--sooner

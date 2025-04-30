@@ -5,7 +5,7 @@ from keras.layers import Layer
 from keras import ops 
 import keras 
 
-
+@keras.saving.register_keras_serializable()
 class LatLonEmbedding(keras.layers.Layer):
     '''
     This is V4 of the LatLonEmbedding class. 
@@ -76,6 +76,18 @@ class LatLonEmbedding(keras.layers.Layer):
         # pos_encoding = tf.expand_dims(pos_encoding, axis=0) 
         return tf.cast(pos_encoding, dtype=tf.float32) 
 
+    def build(self, input_shape): 
+        '''
+        The build method is used to create the weights of the layer. 
+        We will not create any weights in this layer. 
+        '''
+        # We are not creating any weights in this layer. 
+        # self.w = self.add_weight(shape=(self.d_model, self.d_model), initializer='random_normal', trainable=True)
+        # self.b = self.add_weight(shape=(self.d_model,), initializer='zeros', trainable=True)
+        super(LatLonEmbedding, self).build(input_shape)
+
+        # build the batch norm layer 
+        self.batch_norm.build(input_shape)
     
     def call(self, inputs):
         '''
