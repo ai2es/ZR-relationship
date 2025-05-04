@@ -3,7 +3,6 @@
 --mesonet_path=/home/vishnupk/ai2es/vishnupk/mesonet/radar/
 --radiometer_path=/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/
 --save_path=/scratch/vishnupk/datasets/
---save_dataset
 --save_model
 --model_path=/scratch/vishnupk/models/
 --model_name=Transformer

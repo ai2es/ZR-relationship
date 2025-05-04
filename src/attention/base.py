@@ -12,11 +12,11 @@ import keras
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
 from Encoding import LatLonEmbedding 
 import matplotlib.pyplot as plt 
-from dataset_loader import DatasetLoaderV2 as DatasetLoader   
+from dataset_loader import DatasetLoaderV3 as DatasetLoader   
 
 from utils import get_next_experiment_number
 import warnings
-warnings.filterwarnings("ignore", category=RuntimeWarning)
+# warnings.filterwarnings("ignore", category=RuntimeWarning)
 # Arguments
 
 def list_of_strings(arg):
@@ -48,7 +48,7 @@ def create_parser():
 
     # Dataset 
     parser.add_argument('--save_dataset', action='store_true', help='Save the dataset after loading it')
-    parser.add_argument('--save_path', type=str, default='/scratch/vishnupk/datasets/', help='Path to save the dataset')
+    parser.add_argument('--save_path', type=str, default='/mnt/z/vishnupk/dataset/transformer/', help='Path to save the dataset')
 
     # start and end time 
     parser.add_argument('--start_time', type=str, default='2020-01-01 00:00:00', help='Start time for the data')
@@ -643,7 +643,7 @@ def execute_exp(args):
     # # Check if the data is loaded correctly
     # for x,y in data.take(1): 
     #     print(x[0].shape)
-    #     print(x[1].shape)
+    #     print(x[1].shape) 
     #     print(y.shape)
 
     dataset_loader = DatasetLoader(args) 
