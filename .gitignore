@@ -145,3 +145,7 @@ src/attention/test_code.py
 src/attention/predicitons/
 src/attention/predicitons/*
 src/attention/DU*
+
+# MRMS trial data 
+src/notebooks/local_f*
+src/predicitons/TR_*
