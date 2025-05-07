@@ -118,6 +118,7 @@ class LatLonEmbedding(keras.layers.Layer):
         # print('Lat shape: ', lat.shape)
         # print('Lon shape: ', lon.shape) 
 
+        # BATCH NORM 
         inputs = self.batch_norm(inputs)     
 
         # calculate the dimensionality of the model.

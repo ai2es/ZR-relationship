@@ -1,10 +1,11 @@
---learning_rate=0.00001
+--learning_rate=1e-7
 --metrics=rmse
 --steps_per_epoch=100
---patience=5
+--patience=20
 --num_epochs=1000
 --save_model
 --start_time=2020-01-01 00:00:00
 --end_time=2020-02-01 00:00:00
 --station_list=VOOR,DUAN,MEDU,SCHO,KIND,BRON,CROG,WANT,SOUT,DOVE
 --save_dataset
+--cache

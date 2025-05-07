@@ -5,5 +5,5 @@
 --dff=512
 --dropout_rate=0.25
 --activation=elu
---batch_size=128
+--batch_size=64
 --sooner

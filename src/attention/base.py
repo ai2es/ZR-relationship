@@ -1,11 +1,12 @@
 import os
-import re
+import re 
 import tensorflow as tf 
 import numpy as np 
 import pandas as pd 
 import xarray as xr 
 import argparse 
 import wandb 
+import glob 
 from wandb.integration.keras import WandbMetricsLogger, WandbModelCheckpoint 
 import datetime
 import keras 
@@ -435,38 +436,63 @@ def build_tf_dataset_v1(data):
 
 # Model Building 
 
+class add_zeros(keras.layers.Layer): 
+    '''
+    This class adds zeros to the input tensor to match the shape of the output tensor. 
+    It is used to add zeros to the input tensor to match the shape of the output tensor. 
+    '''
+    def __init__(self, **kwargs):
+        super(add_zeros, self).__init__(**kwargs)
+
+    def call(self, inputs, reference):
+        # Add zeros to the input tensor
+
+        # match the final dimension of the input tensor to the reference tensor 
+        dims = reference.shape[-1] 
+        in_dims = inputs.shape[-1] 
+        
+        diff = dims - in_dims - 1 
+        zeros = tf.zeros_like(inputs.shape[0], input.shape[1], diff)
+
+        return tf.concat([inputs, zeros], axis=-1)
+
 def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
 
     print('Building the transformer model...')
     print('Recieved shapes for encoder and decoder inputs as follows...') 
     # print(en_input_shape, de_input_shape)
-
-    shape1 = sample_input[0].shape 
-    shape2 = sample_input[1].shape 
+    shape1 = sample_input['encoder_inputs'].shape 
+    shape2 = sample_input['decoder_inputs'].shape 
     # print('Encoder input shape: ', shape1) 
     # print('Decoder input shape: ', shape2) 
     
+    # Compute the differnce between the two shapes 
+    # differnce_shape = shape1[-1] - shape2[-1]
     
+    # (1,2)  
+    en_input = keras.Input(shape=shape1, name='encoder_inputs')
+    de_input = keras.Input(shape=shape2, name='decoder_inputs')
 
-    en_input = keras.Input(shape=(shape1), name='encoder_inputs')
-    de_input = keras.Input(shape=(shape2), name='decoder_inputs')
+    # # # stack a bunch of 0's for decoder input to match the shape of input tensor
+    # de_input = add_zeros()(de_input, en_input) 
 
     # NY STATE BORDERS:     "min_lat": 40.4772, "max_lat": 45.0153, "min_lng": -79.7624, "max_lng": -71.7517
     # Embedding layer
     encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(en_input) 
     decoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(de_input) 
-
+    # decoder 2 -> 256 [256] # Create a boundary between data and embedding
+    # Encoder 150 -> 256 [100]
     # Encoder
     en_attn = []
 
     # Encoder takes the decoder output as context
     for i in range(num_layers):
-        encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+        encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs, return_attention_scores=True)
         # attn_score = encoder_inputs[1] 
         # encoder_inputs = encoder_inputs[0] 
         # en_attn.append(attn_score) 
         # print('Encoder layer:', i+1)
-        # print(attn_scores)
+        # print(attn_scores)ch
     
     # Decoder
     decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_inputs, encoder_inputs)
@@ -482,13 +508,18 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     # inter_outputs = keras.layers.Dense(1)(decoder_outputs)  
 
     #flatten the sequence dimension 
-    inter_outputs = keras.layers.Flatten()(decoder_outputs) 
-    # output layer 
-    out = keras.layers.Dense(1, activation='elu')(inter_outputs) 
+    # inter_outputs = keras.layers.Flatten()(decoder_outputs) 
+    inter_outputs = keras.layers.GlobalMaxPooling1D()(decoder_outputs) 
+    
+    # Some Dense layers to process the output 
+    inter_outputs = keras.layers.Dense(1024, activation='relu')(inter_outputs) 
+    inter_outputs = keras.layers.Dense(64, activation='relu')(inter_outputs)
+    # output layers 
+    out = keras.layers.Dense(1)(inter_outputs) 
     # ELU + 1 
-    out = out + 1 
+    # out = out + 1 
 
-    out2 = keras.layers.Dense(32, activation='elu')(inter_outputs) 
+    out2 = keras.layers.Dense(32, activation='relu')(inter_outputs) 
 
     classification_out = keras.layers.Dense(1, activation='sigmoid')(out2) 
 
@@ -503,7 +534,7 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     
     # out = out * out2 # combine the two outputs  
 # ##################################################
-    model = keras.Model(inputs=[en_input, de_input], outputs= [classification_out, out]) 
+    model = keras.Model(inputs=[en_input, de_input], outputs= [out]) 
     
     return model
 
@@ -514,8 +545,10 @@ def build_model(args, inputs):
     The model is a transformer model with the specified number of layers, heads and dimensions. 
     '''
 
-    if isinstance(inputs, tuple): 
-        print('Inputs are a tuple, Must be for the Transformer Architecture.. With encoder and decoder inputs') 
+    if isinstance(inputs, dict): 
+        print('Inputs are a dict, Must be for the Transformer Architecture.. With encoder and decoder inputs') 
+        input_shape = inputs['encoder_inputs'].shape 
+        decoder_input_shape = inputs['decoder_inputs'].shape 
 
     else:
         input_shape = inputs.shape     
@@ -558,13 +591,14 @@ def masked_mse(y_true, y_pred):
 
     return mean_error
 
+@keras.saving.register_keras_serializable()
 def weighted_mse(y_true, y_pred):
     """
     Calculates Mean Squared Error with weights.
 
     """
     # weights between 0 to 1 based on max precip rate of 5 mm/hr 
-    weights = tf.where(y_true > 0, 1.0, 0.0) # 1 for non-zero values, 0 for zero values
+    weights = tf.where(y_true > 0, y_true*0.1 , 0.0) # 1 for non-zero values, 0 for zero values
 
     #compute the squared error 
     squared_error = tf.square(y_pred - y_true) 
@@ -572,7 +606,7 @@ def weighted_mse(y_true, y_pred):
     # calculate the mean error 
     mean_error = tf.reduce_mean(squared_error) 
 
-    return mean_error
+    return mean_error * weights
 
 def combined_loss(y_true, y_pred):
     """
@@ -602,6 +636,61 @@ def combined_loss(y_true, y_pred):
     combined_loss = tf.reduce_mean(weight * tf.square(y_pred - y_true))
 
     return combined_loss
+
+@keras.saving.register_keras_serializable()
+def hybrid_loss(y_true, y_pred):
+    # Classification loss for y_true == 0
+    classification_mask = tf.cast(tf.equal(y_true, 0), tf.float32)
+    regression_mask = 1.0 - classification_mask
+
+    # Apply sigmoid for classification prediction if needed
+    y_pred_class = tf.clip_by_value(tf.sigmoid(y_pred), 1e-7, 1.0)
+    
+    # Classification: binary cross-entropy
+    classification_loss = -(
+        y_true * tf.math.log(y_pred_class) +
+        (1 - y_true) * tf.math.log(1 - y_pred_class)
+    )
+
+    # Regression: mean squared error
+    regression_loss = tf.square(y_true - y_pred)
+
+    # Combine using masks
+    loss = classification_mask * classification_loss + regression_mask * regression_loss
+    return tf.reduce_mean(loss)
+
+# Debugging 
+
+def debug_numerics(dataset):
+    '''
+    This function checks the data for NaN values and raises an error if any are found. 
+    It is used to debug the data and check for NaN values. 
+    '''
+    for x,y in dataset.take(100000): 
+        tf.debugging.check_numerics(x['encoder_inputs'], 'en_x')
+        tf.debugging.check_numerics(x['decoder_inputs'], 'de_x') 
+        tf.debugging.check_numerics(y, 'y')
+    print('No NaN values found in the data') 
+
+def clean_data(x, y):
+    x['encoder_inputs'] = tf.where(tf.math.is_nan(x['encoder_inputs']),
+                                   tf.zeros_like(x['encoder_inputs']),
+                                   x['encoder_inputs'])
+    x['encoder_inputs'] = tf.where(tf.math.is_inf(x['encoder_inputs']),
+                                   tf.zeros_like(x['encoder_inputs']),
+                                   x['encoder_inputs'])
+
+    x['decoder_inputs'] = tf.where(tf.math.is_nan(x['decoder_inputs']),
+                                   tf.zeros_like(x['decoder_inputs']),
+                                   x['decoder_inputs'])
+    x['decoder_inputs'] = tf.where(tf.math.is_inf(x['decoder_inputs']),
+                                   tf.zeros_like(x['decoder_inputs']),
+                                   x['decoder_inputs'])
+
+    y = tf.where(tf.math.is_nan(y), tf.zeros_like(y), y)
+    y = tf.where(tf.math.is_inf(y), tf.zeros_like(y), y)
+
+    return x, y
 
 # Execute
 
@@ -645,13 +734,41 @@ def execute_exp(args):
     #     print(x[0].shape)
     #     print(x[1].shape) 
     #     print(y.shape)
+    if not args.cache:
+        dataset_loader = DatasetLoader(args) 
+        tf_dataset = dataset_loader.load_dataset() 
 
-    dataset_loader = DatasetLoader(args) 
-    tf_dataset = dataset_loader.load_dataset() 
+    if args.cache:
+        # Load TF dataset form the cache path 
+        
+        # Use glob to list all available files in the directory 
+        files = glob.glob(os.path.join(args.cache_path, 'tf_dataset*')) 
+        
+        # Load all TF_datasets and append together 
+        # Remove 2018 dataset as it is not needed 
+        print(files)
+        for file in files:
+            temp_dataset = tf.data.Dataset.load(file) 
+            try:
+                tf_dataset = tf_dataset.concatenate(temp_dataset) 
+            except: 
+                print('First dataset, no concatenation, just loading it', file)
+                tf_dataset = temp_dataset  
 
-    # inference_dataset is all_data including 0's 
+
+        print('Loaded all datasets successfully') 
+    
+    # Clean tf_data
+    tf_dataset = tf_dataset.map(clean_data) 
+
+    # Save a copy of original dataset as inference_dataset (it is all_data including 0's) 
     inference_dataset = tf_dataset 
 
+    # Sanity check on all the data 
+    # for x,y in tf_dataset.take(100000):
+    #     tf.debugging.check_numerics(x['encoder_inputs'], 'Encoder inputs')
+    #     tf.debugging.check_numerics(x['decoder_inputs'], 'Decoder inputs') 
+    #     tf.debugging.check_numerics(y['y'], 'Target') 
     # all non zeros in tf_dataset and zeros in zero_dataset 
     tf_dataset = tf_dataset.filter(filter_nonzero_y) 
     zero_dataset = inference_dataset.filter(filter_zero_y)
@@ -659,10 +776,10 @@ def execute_exp(args):
     # take some samples of zeros from the zero_dataset 
     zero_dataset = zero_dataset.shuffle(buffer_size=10000)
 
-    zero_dataset_sample = zero_dataset.take(1500) 
+    zero_dataset_sample = zero_dataset.take(2000) 
 
     #combine the two datasets 
-    tf_dataset = tf_dataset.concatenate(zero_dataset_sample) 
+    # tf_dataset = tf_dataset.concatenate(zero_dataset_sample) 
     print('Filtered the dataset successfully')
 
     tf_dataset =tf_dataset.shuffle(buffer_size=10000)
@@ -692,24 +809,24 @@ def execute_exp(args):
     print('Model built successfully')
 
     #compile the model 
-    model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.learning_rate, clipnorm=0.1),  
-                  # loss=args.loss, 
-                  loss= 'mse',   
-                  metrics=[tf.keras.metrics.RootMeanSquaredError()])
+    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=1.0),  
+                  loss=weighted_mse, # masked_mse, # combined_loss, # hybrid_loss,
+                  # loss= keras.losses.MeanSquaredError(),   
+                  metrics=[keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
 
     print(model.summary())
-
-
+    
     # Training Data add shuffle and batch  
     train_data = train_data.shuffle(buffer_size=1000).batch(args.batch_size).repeat() 
     val_data = val_data.batch(args.batch_size) 
 
-    # A look at the DATA 
-    for x,y in train_data.take(1): 
-        print(x[0].shape)
-        print(x[1].shape)
-        print(y.shape) 
+    # A look at the data 
+    # for x,y in train_data.take(1): 
+    #     print('Encoder input shape:', x['encoder_inputs'].shape) 
+    #     print('Decoder input shape:', x['decoder_inputs'].shape) 
+    #     print('Target shape:', y) 
+    #     break 
 
     # Add early stopping 
     early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', mode = 'min', patience=args.patience, restore_best_weights=True) 
@@ -719,9 +836,8 @@ def execute_exp(args):
                         validation_data=val_data,
                         epochs=args.num_epochs, 
                         batch_size=args.batch_size, 
-                        steps_per_epoch=args.steps_per_epoch, 
-                        validation_steps=100,
-                        shuffle=True,
+                        steps_per_epoch=args.steps_per_epoch,
+                        # shuffle=True, # Has no effect when steps_per_epoch is set 
                         verbose=1,
                         callbacks=[early_stopping, 
                                     WandbMetricsLogger(), 
@@ -784,14 +900,18 @@ def execute_exp(args):
     actual_data = actual_data.flatten() 
 
     # build a dataframe with actual and predicted data 
-    pd.DataFrame(np.column_stack((actual_data, model_predictions)), columns=['Actual', 'Predicted']).to_csv(f'predictions/TR_{args.experiment_number}.csv', index=False)
-    print('Dataframe saved successfully')  
+    if model_predictions.any() > 30: # Don't want to save bunch of zero predictions in a file. save only if there are some good predictions 
+        # save the model predictions
+        pd.DataFrame(np.column_stack((actual_data, model_predictions)), columns=['Actual', 'Predicted']).to_csv(f'predictions/TR_{args.experiment_number}.csv', index=False)
+        print('Dataframe saved successfully')  
+    else: 
+        print('No good predictions, not saving the dataframe') 
 
     # plot the data 
     temporal_plot(actual_data, model_predictions) 
 
     # load test inference dataset 
-    test_data = tf.data.Dataset.load('DUAN.tf_dataset')
+    test_data = tf.data.Dataset.load(args.cache_path + 'tf_dataset_2018')
 
     test_data = test_data.batch(args.batch_size)     
     model_predictions = model.predict(test_data)
@@ -805,9 +925,7 @@ def execute_exp(args):
     # Convert data to 1D array
     model_predictions = model_predictions.flatten()
     actual_data = actual_data.flatten()
-    # build a dataframe with actual and predicted data
-    pd.DataFrame(np.column_stack((actual_data, model_predictions)), columns=['Actual', 'Predicted']).to_csv(f'predictions/DUAN_{args.experiment_number}.csv', index=False)
-    print('Dataframe saved successfully')
+    
     # plot the data
     temporal_plot(actual_data, model_predictions, test=True) 
     # save the model predictions
@@ -912,6 +1030,10 @@ if __name__ == "__main__":
         print('We have %d GPUs\n'%n_visible_devices)
     else:
         print('NO GPU')
+    
+    # Before creating the model
+    tf.config.threading.set_intra_op_parallelism_threads(2)
+    tf.config.threading.set_inter_op_parallelism_threads(2)
     
     if not args.nogo:
         # Run the model
