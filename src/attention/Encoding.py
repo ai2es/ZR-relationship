@@ -5,7 +5,7 @@ from keras.layers import Layer
 from keras import ops 
 import keras 
 
-
+@keras.saving.register_keras_serializable()
 class LatLonEmbedding(keras.layers.Layer):
     '''
     This is V4 of the LatLonEmbedding class. 

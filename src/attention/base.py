@@ -1,5 +1,5 @@
 import os 
-os.environ["CUDA_VISIBLE_DEVICES"] = '0,1'  # Enable Multiple GPUS
+# os.environ["CUDA_VISIBLE_DEVICES"] = '0,1'  # Enable Multiple GPUS
 
 import re
 import tensorflow as tf 
@@ -107,7 +107,7 @@ def build_run_name(args):
     experiment_number = get_next_experiment_number('experiment_number.txt') 
  
     # build the run name
-    run_name = f"{experiment_number}_Transformer_{args.station_list[0]}_{args.start_time}_{args.end_time}"
+    run_name = f"{experiment_number}_Transformer_{args.station_list[0]}"
     run_name = run_name.replace(':', '_')
 
     args.experiment_number = experiment_number   
@@ -249,6 +249,10 @@ def add_precip_rate(data):
     temp_data = temp_data.fillna(0)
     temp_data = temp_data.where(temp_data > 0, temp_data, 0) 
 
+    # multiply by 12 to get the rate in mm/hr 
+    temp_data = temp_data * 12 
+
+
     data = data.assign(precip_rate = temp_data) 
 
     # Drop if precip rate is nan 
@@ -256,7 +260,7 @@ def add_precip_rate(data):
     
     # # Drop the data with precip rate less than 0.1 
     # data = data.where(data.precip_rate > 0.1, drop=True)
-    print(data)
+    # print(data)
 
     return data
 
@@ -432,12 +436,12 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
 
     # Encoder takes the decoder output as context
     for i in range(num_layers):
-        encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+        encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs, return_attention_scores=False)
         # attn_score = encoder_inputs[1] 
         # encoder_inputs = encoder_inputs[0] 
         # en_attn.append(attn_score) 
         # print('Encoder layer:', i+1)
-        # print(attn_scores)
+        # print(attn_score)
     
     # Decoder
     decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_inputs, encoder_inputs)
@@ -485,8 +489,7 @@ def build_model(args, inputs):
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
 
     return model
-
-
+      
 # Loss Function 
 
 def masked_mse(y_true, y_pred):
@@ -538,6 +541,11 @@ def execute_exp(args):
     This function executes the experiment. 
     It loads the data, trains the model and evaluates the model. 
     '''
+
+    # # upload files to wandb (Not needed as wandb keeps the latest version of github commit in all of its runs)
+    # wandb.save('src/attention/base.py') 
+    # wandb.save('src/attention/Encoding.py') 
+
     # Load the data
 
     data = get_all_Stations(args)    
@@ -566,13 +574,13 @@ def execute_exp(args):
     zero_dataset = tf_dataset.filter(filter_zero_y)
 
     # take some samples of zeros from the zero_dataset 
-    zero_dataset = zero_dataset.take(1000) 
+    zero_dataset = zero_dataset.shuffle(buffer_size=10000).take(1000) 
 
     #combine the two datasets 
     tf_dataset = tf_dataset.concatenate(zero_dataset) 
     print('Filtered the dataset successfully')
 
-    tf_dataset =tf_dataset.shuffle(buffer_size=1000)
+    tf_dataset = tf_dataset.shuffle(buffer_size=10000)
     #split the data into train, validation and test sets to avoid multiple data iterations.
     length = 0
     for _ in tf_dataset:
@@ -600,7 +608,7 @@ def execute_exp(args):
     #compile the model 
     model.compile(optimizer=tf.keras.optimizers.Adam(learning_rate=args.learning_rate, clipnorm=0.1),  
                   # loss=args.loss, 
-                  loss=weighted_mse,
+                  loss='mse',
                   metrics=[tf.keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
 
@@ -636,7 +644,7 @@ def execute_exp(args):
     
     history_df = pd.DataFrame(history.history)
 
-    
+    save_load_check(model)
     # Save the model and history 
     if args.save_model:
         try:
@@ -660,7 +668,7 @@ def execute_exp(args):
     
     
     # test_data should be batched as well 
-    test_data = test_data.batch(1)
+    test_data = test_data.batch(args.batch_size)
 
     # Evaluate the model
     loss, rmse = model.evaluate(test_data, verbose=1)
@@ -707,7 +715,7 @@ def temporal_plot(data, model_predictions):
     plt.xlabel('Time') 
     plt.ylabel('Precip Rate') 
     plt.plot(data, label='Actual Data') 
-    plt.plot(model_predictions, label='Model Predictions')
+    plt.plot(model_predictions, label='Model Predictions', alpha=0.7)
     plt.legend() 
     fig = plt.gcf() 
 
@@ -723,6 +731,17 @@ def temporal_plot(data, model_predictions):
 
     return None
 
+def save_load_check(model): 
+
+    print('Testing model save and load functionality ...')
+    model.save(f'{args.model_name}.keras')
+
+    print('Loading the model...')
+    model = keras.models.load_model(f'{args.model_name}.keras')
+    
+    print('Save Load check complete ...')
+
+    return model 
 
 # Program execution starts here 
 if __name__ == "__main__":
@@ -750,7 +769,7 @@ if __name__ == "__main__":
                dir='/scratch/vishnupk/wandb', 
                config=args,
                job_type='Evaluation',
-               tags=['Transformer', 'MesoFormer', 'Train'],
+               tags=['Train', 'Mesonet'],
                )
         
     # use GPU if available 
