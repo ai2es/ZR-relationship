@@ -1,0 +1,97 @@
+{
+  "os": "Linux-3.10.0-1127.el7.x86_64-x86_64-with-glibc2.17",
+  "python": "CPython 3.12.9",
+  "startedAt": "2025-05-14T00:39:08.281825Z",
+  "args": [
+    "--year=2020",
+    "--month=9"
+  ],
+  "program": "/home/vishnupk/ai2es/ZR-relationship/src/attention/combined_data.py",
+  "codePath": "src/attention/combined_data.py",
+  "git": {
+    "remote": "https://github.com/ai2es/ZR-relationship.git",
+    "commit": "f8cea18eb6758799213e957db40930b446e5b02a"
+  },
+  "email": "vishnupk@ou.edu",
+  "root": "/home/vishnupk/ai2es/ZR-relationship/src/attention",
+  "host": "c315.oscer.ou.edu",
+  "executable": "/home/vishnupk/miniconda3/envs/dnn/bin/python",
+  "codePathLocal": "combined_data.py",
+  "cpu_count": 24,
+  "cpu_count_logical": 24,
+  "gpu": "Tesla V100-PCIE-32GB",
+  "gpu_count": 1,
+  "disk": {
+    "/": {
+      "total": "25753030656",
+      "used": "14807851008"
+    }
+  },
+  "memory": {
+    "total": "67287093248"
+  },
+  "cpu": {
+    "count": 24,
+    "countLogical": 24
+  },
+  "gpu_nvidia": [
+    {
+      "name": "Tesla V100-PCIE-32GB",
+      "memoryTotal": "34359738368",
+      "cudaCores": 5120,
+      "architecture": "Volta"
+    }
+  ],
+  "slurm": {
+    "cluster_name": "schooner",
+    "conf": "/etc/slurm/slurm.conf",
+    "cpus_on_node": "1",
+    "gtids": "0",
+    "job_account": "general",
+    "job_cpus_per_node": "1",
+    "job_end_time": "1747188139",
+    "job_gid": "315800073",
+    "job_group": "ai2es",
+    "job_id": "24824443",
+    "job_name": "bash",
+    "job_nodelist": "c315",
+    "job_num_nodes": "1",
+    "job_partition": "ai2es",
+    "job_qos": "normal",
+    "job_start_time": "1747182739",
+    "job_uid": "20721",
+    "job_user": "vishnupk",
+    "jobid": "24824443",
+    "launch_node_ipaddr": "10.251.84.209",
+    "localid": "0",
+    "nnodes": "1",
+    "nodeid": "0",
+    "nodelist": "c315",
+    "nprocs": "1",
+    "ntasks": "1",
+    "prio_process": "0",
+    "procid": "0",
+    "pty_port": "37185",
+    "pty_win_col": "120",
+    "pty_win_row": "30",
+    "script_context": "prolog_task",
+    "srun_comm_host": "10.251.84.209",
+    "srun_comm_port": "45937",
+    "step_id": "0",
+    "step_launcher_port": "45937",
+    "step_nodelist": "c315",
+    "step_num_nodes": "1",
+    "step_num_tasks": "1",
+    "step_tasks_per_node": "1",
+    "stepid": "0",
+    "submit_dir": "/scratch/vishnupk",
+    "submit_host": "schooner1.oscer.ou.edu",
+    "task_pid": "21678",
+    "tasks_per_node": "1",
+    "topology_addr": "c315",
+    "topology_addr_pattern": "node",
+    "umask": "0027",
+    "working_cluster": "schooner:10.251.228.110:6812:9984:101"
+  },
+  "cudaVersion": "12.4"
+}

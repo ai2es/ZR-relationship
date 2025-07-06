@@ -51,7 +51,6 @@ class LatLonEmbedding(keras.layers.Layer):
         '''
         This function is used to create the positional encoding for the input data. 
         The positional encoding is used to give the model a sense of the position of the data in the sequence. 
-        The positional encoding is added to the embedding to give the model a sense of the position of the data in the sequence. 
 
         Args:
             position: The position of the data in the sequence.
@@ -163,3 +162,4 @@ class LatLonEmbedding(keras.layers.Layer):
             'min_lon': self.min_lon
         })
         return config
+    
