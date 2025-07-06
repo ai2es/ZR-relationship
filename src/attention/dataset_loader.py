@@ -56,7 +56,7 @@ class DatasetLoader:
         )
         return data
 
-    def add_precip_rate(self, data):
+    def add_precip_rate_avg(self, data):
         """
         Add precipitation rate in mm/hr to the dataset, computed over hourly intervals.
         Handles daily rainfall reset at 12am to avoid invalid values.
@@ -81,6 +81,35 @@ class DatasetLoader:
         precip_rate = xr.where(np.isnan(precip_rate), 0, precip_rate) 
 
         return data.assign(precip_rate=precip_rate)
+
+    def add_precip_reate(self, data):
+        """
+        Add precipitation rate in mm/hr to the dataset, computed over 5 min intervals.
+        Handles daily rainfall reset at 12am to avoid invalid values.
+        """
+    
+        prev_precip = data.precip_total.shift(time_5M=1)
+
+        # Compute raw difference
+        precip_diff = data.precip_total - prev_precip
+
+        # Detect resets (end of the day)
+        resets = precip_diff < 0
+
+        # If a reset is detected, use current precip value instead
+        corrected_precip = xr.where(resets, data.precip_total, precip_diff)
+
+        # Ensure no negative values
+        precip_rate = corrected_precip.clip(min=0)
+        
+        # Convert to mm/hr
+        precip_rate = precip_rate * 12
+
+        # if precip_rate is nan, set it to 0 (last few examples)
+        precip_rate = xr.where(np.isnan(precip_rate), 0, precip_rate) 
+
+        return data.assign(precip_rate=precip_rate)
+
 
     def build_tf_dataset(self, data):
         """
@@ -568,8 +597,7 @@ class DatasetLoaderV3:
         data = xr.merge([mesonet_data, radiometer_data])
 
         # Replace NaN values with 0 
-        # data = data.fillna(0)
-
+        data = data.fillna(0)
 
         return data
    

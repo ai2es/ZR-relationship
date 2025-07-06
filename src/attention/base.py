@@ -15,6 +15,8 @@ from Encoding import LatLonEmbedding
 import matplotlib.pyplot as plt 
 from dataset_loader import DatasetLoaderV3 as DatasetLoader   
 
+from model_support import * 
+
 from utils import get_next_experiment_number
 import warnings
 # warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -26,6 +28,13 @@ def list_of_strings(arg):
     It is used to parse the command line arguments. 
     '''
     return arg.split(',')
+
+def list_of_ints(arg):
+    '''
+    This function converts a string of comma separated values into a list of integers. 
+    It is used to parse the command line arguments. 
+    '''
+    return [int(x) for x in arg.split(',')]
 
 def create_parser():
     '''
@@ -66,6 +75,21 @@ def create_parser():
     parser.add_argument('--activation', type=str, default='elu', help='Activation function to use for the model')
     parser.add_argument('--num_epochs', type=int, default=4, help='Number of epochs to train the model')
     parser.add_argument('--batch_size', type=int, default=16, help='Batch size for training')
+
+    # Add the arguments for CNN stacks
+    parser.add_argument('--embed_dim', type=int, default=64, help='Embedding dimension for the model')
+    parser.add_argument('--num_radiometer_layers', type=int, default=7, help='Number of radiometer layers')
+    parser.add_argument('--radiometer_filters', type=list_of_ints, default='8,8,16,16,32,64,64', help='Number of filters in the radiometer layers')
+    parser.add_argument('--num_radar_layers', type=int, default=5, help='Number of radar layers')
+    parser.add_argument('--radar_filters', type=list_of_ints, default='8,16,32,64,128', help='Number of filters in the radar layers')
+    parser.add_argument('--num_dense_layers', type=int, default=2, help='Number of dense layers')
+    parser.add_argument('--dense_units', type=list_of_ints, default='64,128', help='Number of units in the dense layers')
+    parser.add_argument('--patch_size_lat', type=int, default=16, help='Number of latitude points in each patch')
+    parser.add_argument('--patch_size_lon', type=int, default=16, help='Number of longitude points in each patch')
+    parser.add_argument('--start_lat', type=float, default=40.47658, help='Starting latitude for the patches')
+    parser.add_argument('--start_lon', type=float, default=-79.76259, help='Starting longitude for the patches')
+    parser.add_argument('--lat_spacing', type=float, default=0.01, help='Spacing between latitude points in each patch')
+    parser.add_argument('--lon_spacing', type=float, default=0.01, help='Spacing between longitude points in each patch')
 
     # Add the arguments for the training
     parser.add_argument('--learning_rate', type=float, default=0.0001, help='Learning rate for the model')
@@ -538,6 +562,163 @@ def build_transformer_model(sample_input, num_heads,num_layers = 6, d_model=64):
     
     return model
 
+def cnn_model(sample_input, num_heads = 4, num_layers = 6, d_model= 512): 
+    '''
+    This function builds the CNN model for extracting radiometer data. 
+    '''
+
+    shape1 = sample_input['encoder_range'].shape 
+    shape2 = sample_input['encoder_no_range'].shape 
+    shape3 = sample_input['decoder_input'].shape 
+
+    # Define the input layers
+    decoder_inputs = keras.Input(shape= shape3, name='decoder_input')
+    encoder_inputs1 = keras.Input(shape= shape1, name='encoder_range')
+    encoder_inputs2 = keras.Input(shape= shape2, name='encoder_no_range')
+    
+
+    # CNN to extract features from the encoder range inputs
+    
+    # add a channel dimension to the encoder inputs 
+    # encoder_inputs1 = keras.layers.Reshape(( sample_input['encoder_range'].shape[1], sample_input['encoder_range'].shape[2], 1))(encoder_inputs1)
+    x = keras.layers.Conv2D(filters=64, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(encoder_inputs1)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x)
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x) 
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x)
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), padding = 'same', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x) 
+    x = keras.layers.Reshape((x.shape[1], x.shape[2] * x.shape[3]))(x) 
+
+    # Concatenate with the encoder inputs without range 
+    x = keras.layers.concatenate([encoder_inputs2, x])
+
+    # decoder inputs 
+    # add a channel dimension to the decoder inputs
+    decoder_inputs_extend = keras.layers.Reshape(( 1, sample_input['decoder_input'].shape[0]))(decoder_inputs)
+
+    # Embedding layer 
+    encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(x) 
+    decoder_emb_input = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(decoder_inputs_extend) 
+    
+
+    # Add a transformer encoder layer 
+    for i in range(num_layers):
+            encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+    
+    decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_emb_input, encoder_inputs)
+    # print('Decoder layer:', 1) 
+    # print(attn_scores) 
+
+    for i in range(num_layers - 1):
+        # Decoder takes the encoder output as context
+        decoder_outputs= TransformerDecoder(num_heads=num_heads,intermediate_dim=d_model)(decoder_outputs, encoder_inputs)
+
+    inter_outputs = keras.layers.Flatten()(decoder_outputs) 
+
+    inter_outputs = keras.layers.Dense(64, activation='elu')(inter_outputs) 
+    inter_outputs = keras.layers.Dense(16, activation='elu')(inter_outputs)
+    # output layers 
+    out = keras.layers.Dense(1, activation = 'elu')(inter_outputs) 
+    # ELU + 1
+    out = out + 1
+    
+    model = keras.Model(inputs=[encoder_inputs1, encoder_inputs2, decoder_inputs], outputs=out) 
+
+    return model
+
+def cnn_model_classification(sample_input, num_heads = 4, num_layers = 6, d_model= 512):
+    '''
+    This function builds the CNN model for extracting radiometer data. 
+    '''
+
+    shape1 = sample_input['encoder_range'].shape 
+    shape2 = sample_input['encoder_no_range'].shape 
+    shape3 = sample_input['decoder_input'].shape 
+
+    # Define the input layers
+    decoder_inputs = keras.Input(shape= shape3, name='decoder_input')
+    encoder_inputs1 = keras.Input(shape= shape1, name='encoder_range')
+    encoder_inputs2 = keras.Input(shape= shape2, name='encoder_no_range')
+    
+
+    # CNN to extract features from the encoder range inputs
+    
+    # add a channel dimension to the encoder inputs 
+    # encoder_inputs1 = keras.layers.Reshape(( sample_input['encoder_range'].shape[1], sample_input['encoder_range'].shape[2], 1))(encoder_inputs1)
+    x = keras.layers.Conv2D(filters=64, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(encoder_inputs1)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x)
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x) 
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), strides = (1,2), padding = 'valid', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x)
+    x = keras.layers.Conv2D(filters=128, kernel_size=(1,3), padding = 'same', activation='elu')(x)
+    x = keras.layers.MaxPooling2D(pool_size=(1,2))(x) 
+    x = keras.layers.Reshape((x.shape[1], x.shape[2] * x.shape[3]))(x) 
+
+    # Concatenate with the encoder inputs without range 
+    x = keras.layers.concatenate([encoder_inputs2, x])
+
+    # decoder inputs 
+    # add a channel dimension to the decoder inputs
+    decoder_inputs_extend = keras.layers.Reshape(( 1, sample_input['decoder_input'].shape[0]))(decoder_inputs)
+
+    # Embedding layer 
+    encoder_inputs = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(x) 
+    decoder_emb_input = LatLonEmbedding(d_model=d_model, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)(decoder_inputs_extend) 
+    
+
+    # Add a transformer encoder layer 
+    for i in range(num_layers):
+            encoder_inputs= TransformerEncoder(num_heads=num_heads, intermediate_dim=d_model)(encoder_inputs)
+    
+    decoder_outputs = TransformerDecoder(num_heads=num_heads, intermediate_dim=d_model)(decoder_emb_input, encoder_inputs)
+    # print('Decoder layer:', 1) 
+    # print(attn_scores) 
+
+    for i in range(num_layers - 1):
+        # Decoder takes the encoder output as context
+        decoder_outputs= TransformerDecoder(num_heads=num_heads,intermediate_dim=d_model)(decoder_outputs, encoder_inputs)
+
+    inter_outputs = keras.layers.Flatten()(decoder_outputs) 
+
+    out = keras.layers.Dense(64, activation='elu')(inter_outputs) 
+    out = keras.layers.Dense(16, activation='elu')(out)
+    # output layers 
+    out = keras.layers.Dense(1, activation = 'elu')(out) 
+    # ELU + 1
+    out = out + 1
+
+    # Classification output
+    out2 = keras.layers.Dense(64, activation='elu')(inter_outputs)
+    out2 = keras.layers.Dense(16, activation='elu')(out2)
+    classification_out = keras.layers.Dense(1, activation='sigmoid')(out2)
+
+    # Combine the two outputs
+    out = out * classification_out 
+    
+    model = keras.Model(inputs=[encoder_inputs1, encoder_inputs2, decoder_inputs], outputs=out) 
+
+    return model
+
+def radar_model(sample_input, num_heads = 4, num_layers = 6, d_model= 512):  
+    '''
+
+    Extract Radar and build model/.
+
+    '''
+
+    model = Mesoformer(args)
+
+
+
+
+
+
+
+    return model 
+
 def build_model(args, inputs):
     '''
     This function builds the model for the experiment. 
@@ -545,18 +726,27 @@ def build_model(args, inputs):
     The model is a transformer model with the specified number of layers, heads and dimensions. 
     '''
 
-    if isinstance(inputs, dict): 
-        print('Inputs are a dict, Must be for the Transformer Architecture.. With encoder and decoder inputs') 
-        input_shape = inputs['encoder_inputs'].shape 
-        decoder_input_shape = inputs['decoder_inputs'].shape 
+    # if isinstance(inputs, dict): 
+    #     print('Inputs are a dict, Must be for the Transformer Architecture.. With encoder and decoder inputs') 
+    #     input_shape = inputs['encoder_inputs'].shape 
+    #     decoder_input_shape = inputs['decoder_inputs'].shape 
 
-    else:
-        input_shape = inputs.shape     
+    # else:
+    #     input_shape = inputs.shape     
 
     # Build the model
 
     if args.model == 'Transformer':
         model = build_transformer_model(inputs, num_heads=args.num_heads, d_model=args.d_model, num_layers=args.num_layers) 
+    
+    elif args.model == 'CNN_Transformer':
+        model = cnn_model(inputs, num_heads=args.num_heads, d_model=args.d_model, num_layers=args.num_layers)
+    
+    elif args.model == 'CNN_Transformer_Classification':
+        model = cnn_model_classification(inputs, num_heads=args.num_heads, d_model=args.d_model, num_layers=args.num_layers)
+
+    elif args.model == 'Mesoformer':
+        model = Mesoformer(args)
     else:
         raise ValueError(f"Model {args.model} not supported. Please check the model name and try again.")
 
@@ -734,32 +924,50 @@ def execute_exp(args):
     #     print(x[0].shape)
     #     print(x[1].shape) 
     #     print(y.shape)
-    if not args.cache:
-        dataset_loader = DatasetLoader(args) 
-        tf_dataset = dataset_loader.load_dataset() 
 
-    if args.cache:
-        # Load TF dataset form the cache path 
+
+    # if not args.cache:
+    #     dataset_loader = DatasetLoader(args) 
+    #     tf_dataset = dataset_loader.load_dataset() 
+
+    # if args.cache:
+    #     # Load TF dataset form the cache path 
         
-        # Use glob to list all available files in the directory 
-        files = glob.glob(os.path.join(args.cache_path, 'tf_dataset*')) 
-        
-        # Load all TF_datasets and append together 
-        # Remove 2018 dataset as it is not needed 
-        print(files)
-        for file in files:
-            temp_dataset = tf.data.Dataset.load(file) 
-            try:
-                tf_dataset = tf_dataset.concatenate(temp_dataset) 
-            except: 
-                print('First dataset, no concatenation, just loading it', file)
-                tf_dataset = temp_dataset  
+    ## Use glob to list all available files in the directory 
+    # files = os.listdir(args.cache_path) 
+    # print('Loading the dataset from the cache path ...')
+    # print(files)
+    # for file in files:
+    #     temp_dataset = tf.data.Dataset.load(file) 
+    #     try:
+    #         tf_dataset = tf_dataset.concatenate(temp_dataset) 
+    #     except: 
+    #         print('First dataset, no concatenation, just loading it', file)
+    #         tf_dataset = temp_dataset  
+
+    d1 = tf.data.Dataset.load(args.cache_path + '202001_tfdataset') 
+    d2 = tf.data.Dataset.load(args.cache_path + '202002_tfdataset') 
+    d3 = tf.data.Dataset.load(args.cache_path + '202003_tfdataset') 
+    d4 = tf.data.Dataset.load(args.cache_path + '202004_tfdataset') 
+    d5 = tf.data.Dataset.load(args.cache_path + '202005_tfdataset') 
+    d6 = tf.data.Dataset.load(args.cache_path + '202006_tfdataset') 
+    d7 = tf.data.Dataset.load(args.cache_path + '202007_tfdataset') 
+    d8 = tf.data.Dataset.load(args.cache_path + '202008_tfdataset') 
+    d9 = tf.data.Dataset.load(args.cache_path + '202009_tfdataset') 
+    d10 = tf.data.Dataset.load(args.cache_path + '202010_tfdataset') 
+    d11 = tf.data.Dataset.load(args.cache_path + '202011_tfdataset') 
+    d12 = tf.data.Dataset.load(args.cache_path + '202012_tfdataset') 
+
+    tf_dataset = d1.concatenate(d2).concatenate(d3).concatenate(d4).concatenate(d5).concatenate(d6).concatenate(d7).concatenate(d8).concatenate(d9).concatenate(d10).concatenate(d11).concatenate(d12)
 
 
-        print('Loaded all datasets successfully') 
+
+    print('Loaded all datasets successfully') 
     
-    # Clean tf_data
-    tf_dataset = tf_dataset.map(clean_data) 
+    # # Clean tf_data
+    # tf_dataset = tf_dataset.map(clean_data) 
+
+    tf_dataset = tf_dataset.map(lambda x, y, z: (x, y))
 
     # Save a copy of original dataset as inference_dataset (it is all_data including 0's) 
     inference_dataset = tf_dataset 
@@ -774,15 +982,15 @@ def execute_exp(args):
     zero_dataset = inference_dataset.filter(filter_zero_y)
 
     # take some samples of zeros from the zero_dataset 
-    zero_dataset = zero_dataset.shuffle(buffer_size=10000)
+    zero_dataset = zero_dataset.shuffle(buffer_size=1000)
 
     zero_dataset_sample = zero_dataset.take(2000) 
 
     #combine the two datasets 
-    # tf_dataset = tf_dataset.concatenate(zero_dataset_sample) 
+    tf_dataset = tf_dataset.concatenate(zero_dataset_sample) 
     print('Filtered the dataset successfully')
 
-    tf_dataset =tf_dataset.shuffle(buffer_size=10000)
+    tf_dataset =tf_dataset.shuffle(buffer_size=1000)
     #split the data into train, validation and test sets to avoid multiple data iterations.
     length = 0
     for _ in tf_dataset:
@@ -809,8 +1017,8 @@ def execute_exp(args):
     print('Model built successfully')
 
     #compile the model 
-    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=1.0),  
-                  loss=weighted_mse, # masked_mse, # combined_loss, # hybrid_loss,
+    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=0.1),  
+                  loss='mse', # masked_mse, # combined_loss, # hybrid_loss,
                   # loss= keras.losses.MeanSquaredError(),   
                   metrics=[keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
@@ -911,8 +1119,8 @@ def execute_exp(args):
     temporal_plot(actual_data, model_predictions) 
 
     # load test inference dataset 
-    test_data = tf.data.Dataset.load(args.cache_path + 'tf_dataset_2018')
-
+    # test_data = tf.data.Dataset.load(args.cache_path + 'tf_dataset_2018')
+    test_data = inference_dataset 
     test_data = test_data.batch(args.batch_size)     
     model_predictions = model.predict(test_data)
     print(model_predictions.shape)
@@ -1032,8 +1240,8 @@ if __name__ == "__main__":
         print('NO GPU')
     
     # Before creating the model
-    tf.config.threading.set_intra_op_parallelism_threads(2)
-    tf.config.threading.set_inter_op_parallelism_threads(2)
+    tf.config.threading.set_intra_op_parallelism_threads(16)
+    tf.config.threading.set_inter_op_parallelism_threads(16)
     
     if not args.nogo:
         # Run the model
