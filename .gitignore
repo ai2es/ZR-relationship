@@ -149,3 +149,7 @@ src/attention/DU*
 # MRMS trial data 
 src/notebooks/local_f*
 src/predicitons/TR_*
+src/attention/Transformer.keras
+src/attention/Mesoformer.keras
+src/attention/predictions.csv
+src/attention/Transformer.keras

@@ -104,7 +104,7 @@ def create_parser():
     parser.add_argument('--model_path', type=str, default='/scratch/vishnupk/models/', help='Path to save the model')
     parser.add_argument('--model_name', type=str, default='Transformer', help='Name of the model to save')
     # cache operations 
-    parser.add_argument('--cache_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesonet/radar/', help='Path to the cache directory') 
+    parser.add_argument('--cache_path', type=str, default='/home/vishnupk/ai2es/vishnupk/mesoformer/radar/2021/', help='Path to the cache directory') 
     parser.add_argument('--cache', action='store_true', help='Use cache for the data') 
 
     # Experiment control 
@@ -945,21 +945,20 @@ def execute_exp(args):
     #         print('First dataset, no concatenation, just loading it', file)
     #         tf_dataset = temp_dataset  
 
-    d1 = tf.data.Dataset.load(args.cache_path + '202001_tfdataset') 
-    d2 = tf.data.Dataset.load(args.cache_path + '202002_tfdataset') 
-    d3 = tf.data.Dataset.load(args.cache_path + '202003_tfdataset') 
-    d4 = tf.data.Dataset.load(args.cache_path + '202004_tfdataset') 
-    d5 = tf.data.Dataset.load(args.cache_path + '202005_tfdataset') 
-    d6 = tf.data.Dataset.load(args.cache_path + '202006_tfdataset') 
-    d7 = tf.data.Dataset.load(args.cache_path + '202007_tfdataset') 
-    d8 = tf.data.Dataset.load(args.cache_path + '202008_tfdataset') 
-    d9 = tf.data.Dataset.load(args.cache_path + '202009_tfdataset') 
-    d10 = tf.data.Dataset.load(args.cache_path + '202010_tfdataset') 
-    d11 = tf.data.Dataset.load(args.cache_path + '202011_tfdataset') 
-    d12 = tf.data.Dataset.load(args.cache_path + '202012_tfdataset') 
+    d1 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d2 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d3 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d4 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d5 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d6 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d7 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d8 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d9 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d10 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d11 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
+    d12 = tf.data.Dataset.load(args.cache_path + 'rdr202102.tfdataset') 
 
     tf_dataset = d1.concatenate(d2).concatenate(d3).concatenate(d4).concatenate(d5).concatenate(d6).concatenate(d7).concatenate(d8).concatenate(d9).concatenate(d10).concatenate(d11).concatenate(d12)
-
 
 
     print('Loaded all datasets successfully') 
@@ -967,7 +966,7 @@ def execute_exp(args):
     # # Clean tf_data
     # tf_dataset = tf_dataset.map(clean_data) 
 
-    tf_dataset = tf_dataset.map(lambda x, y, z: (x, y))
+    # tf_dataset = tf_dataset.map(lambda x, y, z: (x, y))
 
     # Save a copy of original dataset as inference_dataset (it is all_data including 0's) 
     inference_dataset = tf_dataset 
@@ -1023,7 +1022,7 @@ def execute_exp(args):
                   metrics=[keras.metrics.RootMeanSquaredError()])
     print('Model compiled successfully')
 
-    print(model.summary())
+    print(model.summary(expand_nested=True))
     
     # Training Data add shuffle and batch  
     train_data = train_data.shuffle(buffer_size=1000).batch(args.batch_size).repeat() 
