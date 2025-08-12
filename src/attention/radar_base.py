@@ -1,3 +1,6 @@
+from ast import Store
+
+import test
 import tensorflow as tf 
 from model_verify import *
 import os
@@ -20,9 +23,9 @@ from dataset_loader import DatasetLoaderV3 as DatasetLoader
 
 from utils import get_next_experiment_number
 import warnings
-
-tf.config.optimizer.set_jit(True)  # Enable XLA (Accelerated Linear Algebra) for performance optimization
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '0'  # Show all logs
+# tf.debugging.set_log_device_placement(True) # Enable device placement logging for debugging purposes (running on CPU or GPU)
+# tf.config.optimizer.set_jit(True)  # Enable XLA (Accelerated Linear Algebra) for performance optimization
+# os.environ['TF_CPP_MIN_LOG_LEVEL'] = '0'  # Show all logs
 
 # warnings.filterwarnings("ignore", category=RuntimeWarning)
 
@@ -51,9 +54,9 @@ def create_args():
     # -------------- Dataset Paths --------------  
 
     # We will only use the created TF_dataset. A lot of preprocessing is done in the create_radar_tf_dataset.py script. 
-    parser.add_argument("--dataset_path", type=str, default="/home/vishnupk/ai2es/vishnupk/mesoformer/radar/", help="Path to the radar dataset directory")
+    parser.add_argument("--dataset_path", type=str, default="/home/vishnupk/ai2es/vishnupk/mesoformer/radar/three_stations/", help="Path to the radar dataset directory")
     parser.add_argument("--cache_dir", type=str, default=None, help="Path to the cache directory")
-
+    parser.add_argument("--filter_zero", action='store_true', help="Filters out zero values from the dataset.")
     # -------------- Model Parameters -------------- 
 
     parser.add_argument('--d_model', type=int, default=512, help='Dimension of the model')
@@ -76,14 +79,14 @@ def create_args():
 
     # --------------- Experiment Parameters -------------- 
     parser.add_argument('--nogo', action='store_true', help='Disable Experiment')
-    parser.add_argument('--learning_rate', type=float, default=0.001, help='Learning rate for the model')
+    parser.add_argument('--learning_rate', type=float, default=0.0001, help='Learning rate for the model')
     # Since it is a combination problem we want to set the metrics by default to 'mae' and 'binary_accuracy' 
     # parser.add_argument('--metrics', type=list_of_strings, default='rmse', help='Metrics to use for the model')
     parser.add_argument('--optimizer', type=str, default='adam', help='Optimizer to use for the model')
     parser.add_argument('--steps_per_epoch', type=int, default=100, help='Steps per epoch for training') 
     parser.add_argument('--patience', type=int, default=20, help='Patience for early stopping')
     parser.add_argument('--epochs', type=int, default=1000, help='Number of epochs to train the model')
-    parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training')
+    parser.add_argument('--batch_size', type=int, default=512, help='Batch size for training')
     parser.add_argument('--validation_split', type=float, default=0.2, help='Validation split for the model')
     parser.add_argument('--testing_split', type=float, default=0.2, help='Testing split for the model') 
     parser.add_argument('--validation_steps', type=int, default=100, help='Number of validation steps per epoch') 
@@ -112,18 +115,22 @@ def create_args():
 
 def load_dataset(args):
     """
-    Function to load the dataset from the specified path.
+    Function to load the dataset from the specified path. 
+
+    I want to cache after performing the deterministic actions like filtering and mapping. 
     """
-    args.dataset_path
+    print(args.dataset_path)
 
     # list all the folders in the dataset path 
     folders = sorted(glob.glob(os.path.join(args.dataset_path, '*')))  # Get all the folders in the directory 
-
+    print(folders)
+    
     # search in subfolders for files as the dataset might be stored in subfolders 
     files = []
     for folder in folders:
         files.extend(glob.glob(os.path.join(folder, '*_tfdataset')))  # Get all the tfdataset files in each subfolder
     files = sorted(files)
+    print(files)
     if not files:
         raise FileNotFoundError(f"No dataset files found in {args.dataset_path}. Please check the path and ensure the dataset is created.")
 
@@ -148,21 +155,35 @@ def load_dataset(args):
     test_datasets = [] 
 
     for i, file in enumerate(files):
-        cache_name = args.cache_dir + '/' + f"dataset_{i}_{int(time.time())}"
-        # temp_data = tf.data.Dataset.load(file).cache(cache_name)  # Load the dataset file and cache it if cache_dir is provided
         
+        # temp_data = tf.data.Dataset.load(file).cache(cache_name)  # Load the dataset file and cache it if cache_dir is provided
+
+
+        temp_data = tf.data.Dataset.load(file)  # Load the dataset file without caching
+        
+        # Apply filtering and mapping functions to the dataset 
+
+        temp_data = temp_data.filter(filter_by_shape)  # Filter the dataset to keep only the samples with the expected shapes
+        temp_data = temp_data.filter(filter_finite)  # Filter the dataset to keep only the samples with finite values
+        if args.filter_zero:
+            print("Filtering out zero values from the dataset...")
+            temp_data = temp_data.filter(filter_nonzero_y)  # Filter the dataset to keep only the samples with non-zero target variables
+        temp_data = temp_data.map(add_additional_output)  # Add additional output to the dataset
+        temp_data = temp_data.map(add_weights)  # Add weights to the dataset
+
+
         if args.cache_dir is not None:
             if args.cache_dir=='RAM':
                 # If cache_dir is 'RAM', load the dataset file into memory
-                temp_data = tf.data.Dataset.load(file).cache()
+                temp_data.cache()  # Cache the dataset in memory
             else:
-                temp_data = tf.data.Dataset.load(file).cache(cache_name)
+                cache_name = args.cache_dir + '/' + f"dataset_{i}_{int(time.time())}"
+                print(cache_name)
+                temp_data.cache(cache_name)
         else:
             # If no cache_dir is provided, load the dataset file without caching
             temp_data = tf.data.Dataset.load(file)
 
-        print(cache_name)
-        
         if file in train_files: 
             train_datasets.append(temp_data)
         elif file in val_files:
@@ -178,25 +199,18 @@ def load_dataset(args):
         #     dataset = dataset.concatenate(temp_data) 
 
 
-    # sample from datasets instead 
+    # # sample from datasets instead 
     train_dataset = tf.data.Dataset.sample_from_datasets(train_datasets)  # Sample from the datasets with equal weights 
     validation_dataset = tf.data.Dataset.sample_from_datasets(validation_datasets)
     test_dataset = tf.data.Dataset.sample_from_datasets(test_datasets)
 
-    # Filter Unusual shapes 
-    train_dataset = train_dataset.filter(filter_by_shape)  # Filter the dataset to keep only the samples with the expected shapes
-    validation_dataset = validation_dataset.filter(filter_by_shape)
-    test_dataset = test_dataset.filter(filter_by_shape)
 
-    # Filter NaN and Inf values
-    train_dataset = train_dataset.filter(filter_finite)
-    validation_dataset = validation_dataset.filter(filter_finite)
-    test_dataset = test_dataset.filter(filter_finite)
 
-    # Add weights to the dataset 
-    train_dataset = train_dataset.map(add_weights, num_parallel_calls=tf.data.AUTOTUNE)  # Add weights to the training dataset
-    validation_dataset = validation_dataset.map(add_weights, num_parallel_calls=tf.data.AUTOTUNE)  # Add weights to the validation dataset
-    test_dataset = test_dataset.map(add_weights, num_parallel_calls=tf.data.AUTOTUNE)  # Add weights to the test dataset
+    # if args.filter_zero:
+    #     print("Filtering out zero values from the dataset...")
+    #     train_dataset = train_dataset.filter(filter_nonzero_y)  # Filter the dataset to keep only the samples with non-zero target variables 
+    #     validation_dataset = validation_dataset.filter(filter_nonzero_y)
+    #     test_dataset = test_dataset.filter(filter_nonzero_y)
 
 
     print("Successfully Loaded dataset")  # Print the number of samples in the dataset
@@ -225,16 +239,17 @@ def build_run_name(args):
     else:
         run_name += "default_"  
     
-    if args.save_model:
-        # create an empty directory for the model if it does not exist
-        model_dir = os.path.join(args.model_path, args.model_name, str(experiment_number))
-        os.makedirs(model_dir, exist_ok=True)
-        print(f"Model directory created at {model_dir}")  # Print the model directory path
-        # Save the model to the created directory
-        args.model_path = model_dir
+    # if args.save_model:
+    #     # create an empty directory for the model if it does not exist
+    #     model_dir = os.path.join(args.model_path, args.model_name, str(experiment_number))
+    #     os.makedirs(model_dir, exist_ok=True)
+    #     print(f"Model directory created at {model_dir}")  # Print the model directory path
+    #     # Save the model to the created directory
+    #     args.model_path = model_dir
 
     args.experiment_number = experiment_number   
-    
+    args.model_name = run_name
+
     return run_name, args
 
 def build_run_tags(args): 
@@ -271,14 +286,14 @@ def filter_nonzero_y(inputs,y):
     This function filters the data to remove the rows where the target variable is zero.
     It is used to remove the rows where the target variable is zero. 
     '''
-    return tf.not_equal(y, 0) 
+    return tf.not_equal(y[1], 0) 
 
 def filter_zero_y(inputs,y):
     '''
     This function filters the data to keep only the rows where the target variable is zero.
     It is used to keep only the rows where the target variable is zero. 
     '''
-    return tf.equal(y, 0)
+    return tf.equal(y[1], 0)
 
 # Define a filter function to keep only finite values
 def filter_finite(inputs, y):
@@ -315,6 +330,19 @@ def add_weights(inputs, y):
     weights = tf.where(tf.equal(y1_float, 0.0), tf.constant(0.1, dtype=tf.float32), tf.constant(1.0, dtype=tf.float32))
     return inputs, y, weights
 
+def add_additional_output(inputs, y):
+
+    """
+    Function to add additional output to the dataset.
+    It adds a copy of the target variable to the inputs.
+    """
+    # Add a copy of the regression variable to the outputs 
+
+    # Repeat the regression variable to match the shape of model outputs
+    y1, y2 = y
+    y3 = y1  # or tf.zeros_like(y1), if needed
+    return inputs, (y1, y2, y3)
+
 # Replace the dataset values inf, -inf, nan with 0
 def replace_inf_nan(inputs, y):
     """
@@ -335,16 +363,23 @@ def make_prediction_plot(predictions_df, name='predictions_plot'):
     Function to create a plot of the predictions.
     """
     print(f'Making prediction plot for {name}...')  # Print a message to indicate the prediction plot is being made
-    plt.figure(figsize=(10, 5))
-    plt.plot(predictions_df['time'], predictions_df['predictions'], label='Predictions')
-    plt.xlabel('Time')
-    plt.ylabel('Predictions')
-    plt.title(f'Predictions over Time - {name} Dataset')  # Set the title of the plot
-    plt.legend()
-    # plt.savefig(f'{name}_predictions_plot.png')
-    gc = plt.gcf()  # Get the current figure
-    # plt.show()
-    wandb.log({f'{name}_predictions_plot': wandb.Image(gc)})  # Log the plot to Weights and Biases
+
+    # Make line plots for the predictions 
+    plt.figure(figsize=(12, 6))  # Create a figure for the plot
+    plt.plot(predictions_df['Actual Values'], label='Actual Values', color='orange')  # Plot the actual values 
+    plt.plot(predictions_df['Model Estimation'], label='Model Estimation', color='green')  # Plot the model estimation
+    plt.plot(predictions_df['Model Raw Estimation'], label='Model Raw Estimation', color='purple')  # Plot the model raw estimation
+    plt.title(f'Estimations over Time - {name} Dataset')  # Set the title of the plot
+    plt.xlabel('Time indices')  # Set the x-axis label
+    plt.ylabel('Estimated Value')  # Set the y-axis label
+    plt.legend()  # Show the legend
+    plt.grid(True)  # Add a grid to the plot
+    gc = plt.gcf()  # Get the current figure 
+    wandb.log({f'{name}__temporal_plot': wandb.Image(gc)})  # Log the plot to Weights and Biases
+
+    # plt.savefig('predictions_plot.png')  # Save the plot as an image file
+    # plt.show()  # Display the plot
+    # print("Predictions plot saved as 'predictions_plot.png'")  # Print a message to indicate the plot is saved 
 
     plt.close(gc)  # Close the figure to free up memory
     print(f'Prediction plot for {name} saved successfully!')  # Print a message to indicate the prediction plot is saved
@@ -355,28 +390,32 @@ def make_scatter_plot(predictions_df, name='scatter_plot'):
     Function to create a scatter plot of the predictions.
     """
     print(f'Making scatter plot for {name}...')  # Print a message to indicate the scatter plot is being made
-    plt.figure(figsize=(10, 5))
-    plt.scatter(predictions_df['predicted value'], predictions_df['true value'], label='Predictions', alpha=0.5)
-    plt.xlabel('Predicted Value')
-    plt.ylabel('True Value')
-    plt.title(f'Scatter Plot of Predictions - {name} Dataset')  # Set the title of the plot
-    plt.legend()
-    # plt.savefig(f'{name}_scatter_plot.png')
-    gc = plt.gcf()  # Get the current figure
-    # plt.show()
-    wandb.log({f'{name}_scatter_plot': wandb.Image(gc)})  # Log the plot to Weights and Biases
 
+    # Make Scatter plots for the predictions 
+    plt.figure(figsize=(12, 6))  # Create a figure for the scatter plot
+    plt.scatter(predictions_df['Actual Values'], predictions_df['Model Estimation'], label='Model Estimation', color='green', alpha=0.5)  # Scatter plot for model estimation
+    plt.scatter(predictions_df['Actual Values'], predictions_df['Model Raw Estimation'], label='Model Raw Estimation', color='purple', alpha=0.5)  # Scatter plot for model raw estimation
+    # Draw XY line for reference 
+    max_value = max(predictions_df['Actual Values'].max(), predictions_df['Model Estimation'].max(), predictions_df['Model Raw Estimation'].max())  # Get the maximum value for the x and y axes 
+    plt.plot([0, max_value], [0, max_value], linestyle='--', label='y=x')  # Draw a dashed line for y=x reference
+    plt.title(f'Scatter Plot of Estimations - {name} Dataset')  # Set the title of the scatter plot
+    plt.xlabel('True Values')  # Set the x-axis label
+    plt.ylabel('Estimated Values')  # Set the y-axis label
+    plt.legend()  # Show the legend
+    plt.grid(True)  # Add a grid to the scatter plot
+    gc = plt.gcf()  # Get the current figure 
+    wandb.log({f'{name}_scatter_plot': wandb.Image(gc)})  # Log the plot to Weights and Biases
+    # plt.savefig('predictions_scatter_plot.png')  # Save the scatter plot as an image file
+    # plt.show()  # Display the scatter plot
+    # print("Predictions scatter plot saved as 'predictions_scatter_plot.png'")  # Print a message to indicate the scatter plot is saved
     plt.close(gc)  # Close the figure to free up memory
     print(f'Scatter plot for {name} saved successfully!')  # Print a message to indicate the scatter plot is saved
-    return None  # Placeholder for scatter plot function
+    return None
 
 def plot_confusion_matrix(y_true, y_pred, classes, title='Confusion Matrix'): 
     """
     Function to plot the confusion matrix.
     """ 
-
-
-
 
     return None  # Placeholder for confusion matrix plotting function
 
@@ -407,9 +446,9 @@ def plot_scatter_plot(model, test_dataset, args):
 
 # ---------------- Main Function ---------------- 
 
-def execute_exp():
+def execute_exp(args):
 
-    args = create_args()
+    # args = create_args()
     start_time = time.time()  # Record the start time of the experiment
     
     dataset, val_dataset, test_dataset = load_dataset(args)
@@ -417,19 +456,40 @@ def execute_exp():
 
     print(f"Dataset loading and Caching took {end_time - start_time:.2f} seconds.")  
 
+    # # Take only 100 samples from the dataset for testing purposes 
+    # print('Testing Sequence active... Only taking 100 samples from each dataset')
+    # dataset = dataset.take(100)  # Take only 100 samples from the dataset for testing purposes 
+    # val_dataset = val_dataset.take(100)  # Take only 100 samples from the validation dataset for testing purposes
+    # test_dataset = test_dataset.take(100)  # Take only 100 samples from the test dataset for testing purposes
+
+
     # Shuffle and batch the training dataset 
-    train_dataset = dataset.repeat().shuffle(buffer_size=100).batch(args.batch_size).prefetch(tf.data.AUTOTUNE)  # Shuffle and batch the training dataset
-    val_dataset = val_dataset.shuffle(buffer_size=100).batch(args.batch_size).prefetch(tf.data.AUTOTUNE)  # Batch the validation dataset
-    test_dataset = test_dataset.batch(args.batch_size).prefetch(tf.data.AUTOTUNE)  # Batch the test dataset 
+    train_dataset = dataset.repeat().shuffle(buffer_size=100).batch(args.batch_size)  # Shuffle and batch the training dataset
+    val_dataset = val_dataset.shuffle(buffer_size=100).batch(args.batch_size)  # Batch the validation dataset
+    test_dataset = test_dataset.batch(args.batch_size)
 
+    # If we are having a GPU, I want to prefetch the data to the GPU for performance optimization 
 
-    print('Creating a Test input for the model to initialize it...')  # Print a message to indicate the model is being initialized
-    sample_batch = next(iter(train_dataset))  # Get a sample batch from the dataset
-    inputs = sample_batch[0]  # Unpack the first element (the dict of inputs)
+    try:
+        print("GPU is available, prefetching data to GPU for performance optimization...")
+        # Prefetch to device for performance optimization, Needs to be the last step in pipeline
+        train_dataset = train_dataset.apply(tf.data.experimental.prefetch_to_device('/device:GPU:0'))  # Prefetch the training dataset to the GPU for performance optimization 
+        val_dataset = val_dataset.apply(tf.data.experimental.prefetch_to_device('/device:GPU:0'))  # Prefetch the validation dataset to the GPU for performance optimization
+    except Exception as e:
+        print(f"Error occurred while prefetching data to GPU: {e}")
+        print("No GPU available, Fallback to prefetching data to CPU...")
+        train_dataset = train_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the training dataset to the CPU for performance optimization
+        val_dataset = val_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the validation dataset to the CPU for performance optimization
+    
+    
+    
+    # print('Creating a Test input for the model to initialize it...')  # Print a message to indicate the model is being initialized
+    # sample_batch = next(iter(train_dataset))  # Get a sample batch from the dataset
+    # inputs = sample_batch[0]  # Unpack the first element (the dict of inputs)
 
-    # print input shapes for all inputs 
-    for key, value in inputs.items():
-        print(f"Input {key} shape: {value.shape}") 
+    # # print input shapes for all inputs                       
+    # for key, value in inputs.items():
+    #     print(f"Input {key} shape: {value.shape}") 
 
     
     # Create the model with the loaded dataset 
@@ -446,21 +506,25 @@ def execute_exp():
     }
     # Create the model with the specified inputs
     outputs = model(model_inputs)  # Get the outputs from the model
-
+    # Unpack the outputs
+    rr = outputs[0]  # Regression output
+    classifier = outputs[1]  # Classification output
+    rrr = outputs[2]  # Additional regression output (if needed)
     # Create the model with the specified inputs and outputs
-    model = keras.Model(inputs=model_inputs, outputs=outputs)  # Create the Keras model with the specified inputs and outputs
+    model = keras.Model(inputs=model_inputs, outputs=[rr, classifier, rrr])  # Create the Keras model with the specified inputs and outputs
     print("Model created successfully!")  # Print a message to indicate the model is created
 
     print("Compiling the model...")  # Print a message to indicate the model is being compiled
     # compile the model with the specified optimizer and loss function
-    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=args.clipnorm),  # Use AdamW optimizer with a learning rate and gradient clipping 
-                    loss=[keras.losses.MeanSquaredError(), keras.losses.BinaryCrossentropy()],  # Use Mean Squared Error for regression and Binary Crossentropy for classification
-                    metrics=[keras.metrics.RootMeanSquaredError(), keras.metrics.BinaryAccuracy(name='binary_accuracy')], 
-                    )  # Compile the model with a simple loss and metrics    
+    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=args.clipnorm),  # Use AdamW optimizer with a learning rate and gradient clipping
+                    loss=[keras.losses.MeanSquaredError(), keras.losses.BinaryCrossentropy(), keras.losses.MeanSquaredError()],  # Use Mean Squared Error for regression and Binary Crossentropy for classification
+                    metrics=[keras.metrics.RootMeanSquaredError(), keras.metrics.BinaryAccuracy(), keras.metrics.RootMeanSquaredError()],  # Use Root Mean Squared Error for regression and Binary Accuracy for classification
+                    loss_weights=[1, 0, 0],  # Set the loss weights for each output
+                    )  # Compile the model with a simple loss and metrics
     print("Model compiled successfully!")  # Print a message to indicate successful compilation
 
-    # Early stopping 
-    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', mode = 'min', patience=args.patience, restore_best_weights=True) 
+    # Early stopping
+    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', mode='min', patience=args.patience, restore_best_weights=True)
 
     ## Model Summary
     # model.summary(expand_nested = True)  # Print the model summary to see the architecture and parameters
@@ -482,15 +546,15 @@ def execute_exp():
     
     history_df = pd.DataFrame(history.history)
     
-    save_load_check(model)
+    # save_load_check(model)
 
     # Save the model if specified
     # Save the model and history 
     if args.save_model:
         try:
             # Save the model 
-            model.save(os.path.join(args.model_path, f'{args.model_name}_{args.experiment_number}.keras'))
-            print('Model saved successfully')
+            model.save(os.path.join(args.model_path, f'{args.model_name}saved.keras'))
+            print('Model saved successfully at', os.path.join(args.model_path, f'{args.model_name}saved.keras'))  # Print a message to indicate the model is saved
             
             # Save the history
             history_df.to_csv(os.path.join(args.model_path, f'{args.model_name}_{args.experiment_number}_history.csv'), index=False)
@@ -499,61 +563,81 @@ def execute_exp():
             print(f"Error saving model or history: {e}")
             print('Model or history not saved, continuing with the experiment Inference')  
             pass 
+    
 
     # Test the model on the test dataset
     print('Testing the model on the test dataset...')
+    test_dataset = test_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the test dataset to the CPU for performance optimization
+    
+    # Evaluate the model on the test dataset
     test_metrics = model.evaluate(test_dataset, verbose=1)  # Evaluate the model on the test dataset 
     print(f"Test Metrics: {test_metrics}")  # Print the test loss and metrics 
     # Log the test loss and metrics to Weights and Biases
     wandb.log({'test_metrics': test_metrics})
     print('Model testing completed')  # Print a message to indicate the model testing is completed
 
-    dataset = dataset.batch(args.batch_size).prefetch(tf.data.AUTOTUNE)  # Batch the dataset for predictions
-
-
     # ---------------- TEST Predictions ----------------
     # TEST predictions 
     print('Making predictions on the test dataset...')  # Print a message to indicate predictions are being made
     test_predictions = model.predict(test_dataset, verbose=1)  # Make predictions on the test dataset
-
-    # unbatch the predictions to get the predicted values and classes 
-    test_predictions  = test_predictions.reshape(-1, 1) 
-    test_predictions    = test_predictions.squeeze()  # Unbatch the predictions to get the predicted values and classes 
-    test_predictions = [pred.numpy() for pred in test_predictions]  # Convert the predictions to numpy arrays
-    test_predictions = np.array(test_predictions)  # Convert the predictions to a numpy array
-
-    ub_test_dataset = test_dataset.unbatch()  # Unbatch the test dataset to get the true values and classes
-
-    # convert predictions to a DataFrame for easier handling 
-    test_predictions_df = pd.DataFrame(test_predictions, columns=['predicted_value', 'predicted_class'])  # Create a DataFrame from the predictions
-    test_predictions_df['true_value'] = [y[0].numpy() for _, y, w in ub_test_dataset]  # Add the true values to the DataFrame
-    test_predictions_df['true_class'] = [y[1].numpy() for _, y, w in ub_test_dataset]  # Add the true classes to the DataFrame
-
-    # save the predictions to a CSV file for easier plot creation and analysis, which can later be updated in this code
-    test_predictions_df.to_csv(os.path.join(args.model_path, args.model_name, f'{args.model_name}_{args.experiment_number}_test_predictions.csv'), index=False)  # Save the predictions to a CSV file
-    print('Test predictions saved successfully')  # Print a message to indicate the predictions are saved 
-    # test_predictions_df['weights'] = [y[2].numpy() for _, y in test_dataset]  # Add the weights to the DataFrame
-    make_prediction_plot(test_predictions_df, name='TEST')  # Call the function to make a prediction plot
-    make_scatter_plot(test_predictions_df, name='TEST')  # Call the function to make a scatter plot
+    test_predictions = np.stack(test_predictions, axis=1)  # Stack the predictions along the first axis to create a batch of predictions
+    # test_predictions = np.array(test_predictions)  # Convert the predictions to a numpy array
+    test_predictions = test_predictions.squeeze()  # Unbatch the predictions to get the predicted values and classes
+    predictions_df = pd.DataFrame(test_predictions, columns=['Model Estimation', 'Classifier', 'Model Raw Estimation'])
+    
+    # Add a column for actual values from test_dataset 
+    actual_values = []  # Initialize a list to store actual values
+    actual_class = []  # Initialize a list to store actual classes 
+    for batch in test_dataset:
+        actual_values.extend(batch[1][0].numpy())  # Assuming 'label' is the key for actual values in the dataset
+        actual_class.extend(batch[1][1].numpy())  # Assuming 'class' is the key for actual classes in the dataset
+    predictions_df['Actual Values'] = actual_values[:len(predictions_df)]  # Add actual values to the DataFrame, ensuring the length matches predictions
+    predictions_df['Actual Class'] = actual_class[:len(predictions_df)]  # Add actual classes to the DataFrame, ensuring the length matches predictions 
+    print("Predictions DataFrame created with actual values")  # Print a message to indicate the DataFrame is created 
+    # Save the predictions DataFrame to a CSV file 
+    # predictions_df.to_csv('predictions_new.csv', index=False)  # Save the predictions DataFrame to a CSV file 
+    make_prediction_plot(predictions_df, name='TEST')  # Call the function to make a Temporal plot
+    make_scatter_plot(predictions_df, name='TEST')  # Call the function to make a scatter plot
 
     # ---------------- VALIDATION Predictions ----------------
     # VALIDATION predictions
     print('Making predictions on the validation dataset...')  # Print a message to indicate predictions are being made
     valid_predictions = model.predict(val_dataset, verbose=1)  # Make predictions on the validation dataset
-    val_predictions_df = pd.DataFrame(valid_predictions, columns=['predicted_value', 'predicted_class'])  # Create a DataFrame from the validation predictions
-    val_predictions_df['true_value'] = [y[0].numpy() for _, y, w in val_dataset]  # Add the true values to the validation DataFrame
-    val_predictions_df['true_class'] = [y[1].numpy() for _, y, w in val_dataset]  # Add the true classes to the validation DataFrame
+    valid_predictions = np.stack(valid_predictions, axis=1)  # Stack the predictions along the first axis to create a batch of predictions
+    # valid_predictions = np.array(valid_predictions)  # Convert the predictions to a numpy array
+    valid_predictions = valid_predictions.squeeze()  # Unbatch the predictions to get the predicted values and classes
+    actual_values = []  # Initialize a list to store actual values
+    actual_class = []  # Initialize a list to store actual classes
+    val_predictions_df = pd.DataFrame(valid_predictions, columns=['Model Estimation', 'Classifier', 'Model Raw Estimation'])  # Create a DataFrame from the validation predictions
+    for batch in val_dataset:
+        actual_values.extend(batch[1][0].numpy())  # Assuming 'label' is the key for actual values in the dataset
+        actual_class.extend(batch[1][1].numpy())  # Assuming 'class' is the key for actual classes in the dataset
+    val_predictions_df['Actual Values'] = actual_values[:len(predictions_df)]  # Add actual values to the DataFrame, ensuring the length matches predictions
+    val_predictions_df['Actual Class'] = actual_class[:len(predictions_df)]  # Add actual classes to the DataFrame, ensuring the length matches predictions 
     
     make_prediction_plot(val_predictions_df, name= 'VALIDATION')  # Call the function to make a prediction plot for validation data
     make_scatter_plot(val_predictions_df, name='VALIDATION')  # Call the function to make a scatter plot for validation data
 
     # --------------- TRAIN Predictions ----------------
     print('Making predictions on the training dataset...')  # Print a message to indicate predictions
-    # Train Predictions 
+    # Training dataset without repeating and shuffling for predictions 
+    dataset = dataset.batch(args.batch_size).prefetch(tf.data.AUTOTUNE)  # Batch the dataset for predictions
+    # Train Predictions
     train_predictions = model.predict(dataset, verbose=1)  # Make predictions on the training dataset
-    train_predictions_df = pd.DataFrame(train_predictions, columns=['predicted_value', 'predicted_class'])  # Create a DataFrame from the training predictions
-    train_predictions_df['true_value'] = [y[0].numpy() for _, y, w in dataset]  # Add the true values to the training DataFrame
-    train_predictions_df['true_class'] = [y[1].numpy() for _, y, w in dataset]  # Add the true classes to the training DataFrame# Make a prediction plot
+    train_predictions = np.stack(train_predictions, axis=1)  # Stack the predictions along the first axis to create a batch of predictions
+    # train_predictions = np.array(train_predictions)  # Convert the predictions to a numpy array
+    train_predictions = train_predictions.squeeze()  # Unbatch the predictions to get the predicted values and classes
+    actual_values = []  # Initialize a list to store actual values
+    actual_class = []  # Initialize a list to store actual classes
+    train_predictions_df = pd.DataFrame(train_predictions, columns=['Model Estimation', 'Classifier', 'Model Raw Estimation'])  # Create a DataFrame from the training predictions
+    for batch in dataset:
+        actual_values.extend(batch[1][0].numpy())
+        actual_class.extend(batch[1][1].numpy())  # Assuming 'class' is the key for actual classes in the dataset
+    train_predictions_df['Actual Values'] = actual_values[:len(train_predictions_df)]  # Add actual values to the DataFrame, ensuring the length matches predictions
+    train_predictions_df['Actual Class'] = actual_class[:len(train_predictions_df)]  # Add actual classes to the DataFrame, ensuring the length matches predictions
+    print("Train Predictions DataFrame created with actual values")  # Print a message to indicate the DataFrame is created
+    # Save the predictions DataFrame to a CSV file
+    # train_predictions_df.to_csv('train_predictions_new.csv', index=False)  # Save the predictions DataFrame to a CSV file
     
     make_prediction_plot(train_predictions_df, name= 'TRAIN')  # Call the function to make a prediction plot for training data
     make_scatter_plot(train_predictions_df, name='TRAIN')  # Call the function to make a scatter plot for training data 
@@ -568,7 +652,6 @@ if __name__ == "__main__":
 
     # Create the parser for the command line arguments. 
     args = create_args() 
-    
     
     #Initialize Weights and Biases 
     run_name, args = build_run_name(args)
@@ -606,10 +689,9 @@ if __name__ == "__main__":
     else:
         print('NO GPU')
     
-    # Before creating the model
-    tf.config.threading.set_intra_op_parallelism_threads(16)
-    tf.config.threading.set_inter_op_parallelism_threads(16)
-    tf.debugging.set_log_device_placement(True)
+    # # Before creating the model
+    # tf.config.threading.set_intra_op_parallelism_threads(16)
+    # tf.config.threading.set_inter_op_parallelism_threads(16)
     
     # Check the arguments to make sure they are correct and make changes if necessary. 
     print(args)
@@ -618,6 +700,6 @@ if __name__ == "__main__":
         # Run the model
         
         print('Executing...')
-        execute_exp()
+        execute_exp(args)
 
     run.finish()
