@@ -14,7 +14,7 @@ import glob
 
 # Add the src/attention path to sys.path if needed 
 import sys
-sys.path.append('/home/vishnupk/ai2es/ZR-relationship/src/attention')  # Adjust the path as necessary
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))  # Add src/attention to sys.path in a portable way
 from model_verify import *
 from radar_base import load_dataset, create_args
 
