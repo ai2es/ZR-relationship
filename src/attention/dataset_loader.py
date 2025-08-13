@@ -82,7 +82,7 @@ class DatasetLoader:
 
         return data.assign(precip_rate=precip_rate)
 
-    def add_precip_reate(self, data):
+    def add_precip_rate(self, data):
         """
         Add precipitation rate in mm/hr to the dataset, computed over 5 min intervals.
         Handles daily rainfall reset at 12am to avoid invalid values.
