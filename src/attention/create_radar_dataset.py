@@ -116,7 +116,6 @@ def process_fn(inputs, labels):
     # Check for NaN and Inf values in inputs and remove them
 
 
-
     return inputs, labels
 
 
@@ -141,11 +140,11 @@ def main():
     en_range_data, en_no_range_data, de_input, output = build_arrays(encoder_stations, decoder_stations, with_range, without_range)
     radar = get_radar_array(filtered_radar_ds)
 
-    print(f"Shape of encoder data with range: {en_range_data.shape}")
-    print(f"Shape of encoder data without range: {en_no_range_data.shape}")
-    print(f"Shape of decoder data: {de_input.shape}")
-    print(f"Shape of output data: {output.shape}")
-    print(f"Shape of radar data: {radar.shape}") 
+    # print(f"Shape of encoder data with range: {en_range_data.shape}")
+    # print(f"Shape of encoder data without range: {en_no_range_data.shape}")
+    # print(f"Shape of decoder data: {de_input.shape}")
+    # print(f"Shape of output data: {output.shape}")
+    # print(f"Shape of radar data: {radar.shape}") 
 
     generator = make_generator(en_range_data, en_no_range_data, de_input, output, radar, TEST_STATIONS)
     output_signature = get_output_signature(

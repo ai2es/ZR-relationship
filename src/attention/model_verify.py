@@ -365,8 +365,8 @@ class Encoder(keras.layers.Layer):
         ], name='encoder_ffn')
         self.layernorm1 = keras.layers.LayerNormalization(epsilon=1e-6, name='encoder_ln1')
         self.layernorm2 = keras.layers.LayerNormalization(epsilon=1e-6, name='encoder_ln2')
-        self.dropout1 = keras.layers.Dropout(0.1, seed=42, name='encoder_drop1')
-        self.dropout2 = keras.layers.Dropout(0.1, seed=42, name='encoder_drop2')
+        self.dropout1 = keras.layers.Dropout(0.2, seed=42, name='encoder_drop1')
+        self.dropout2 = keras.layers.Dropout(0.2, seed=42, name='encoder_drop2')
 
     def call(self, inputs, training=False):
         attn_output = self.mha(query=inputs, value=inputs, key=inputs)
@@ -401,29 +401,29 @@ class Decoder(keras.layers.Layer):
     """
     def __init__(self, num_heads, intermediate_dim, **kwargs):
         super().__init__(**kwargs)
-        self.mha1 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='decoder_self_attn')
+        # self.mha1 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='decoder_self_attn')
         self.mha2 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='decoder_enc_dec_attn')
         self.ffn = keras.Sequential([
             keras.layers.Dense(intermediate_dim, activation="elu", name='decoder_ffn_dense1'),
             keras.layers.Dense(intermediate_dim, name='decoder_ffn_dense2'),
         ], name='decoder_ffn')
-        self.layernorm1 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln1')
+        # self.layernorm1 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln1')
         self.layernorm2 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln2')
         self.layernorm3 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln3')
-        self.dropout1 = keras.layers.Dropout(0.1, name='decoder_drop1')
-        self.dropout2 = keras.layers.Dropout(0.1, name='decoder_drop2')
-        self.dropout3 = keras.layers.Dropout(0.1, name='decoder_drop3')
+        # self.dropout1 = keras.layers.Dropout(0.2, name='decoder_drop1')
+        self.dropout2 = keras.layers.Dropout(0.2, name='decoder_drop2')
+        self.dropout3 = keras.layers.Dropout(0.2, name='decoder_drop3')
 
     def call(self, inputs, encoder_output, training=False, return_attention_weights=False):
         # Self-attention over decoder inputs
-        attn1 = self.mha1(query=inputs, value=inputs, key=inputs) 
-        attn1 = self.dropout1(attn1, training=training)
-        out1 = self.layernorm1(attn1 + inputs)
+        # attn1 = self.mha1(query=inputs, value=inputs, key=inputs) 
+        # attn1 = self.dropout1(attn1, training=training)
+        # out1 = self.layernorm1(attn1 + inputs)
 
         # Attention over encoder outputs
-        attn2 = self.mha2(query=out1, value=encoder_output, key=encoder_output)
+        attn2 = self.mha2(query=inputs, value=encoder_output, key=encoder_output)
         attn2 = self.dropout2(attn2, training=training)
-        out2 = self.layernorm2(attn2 + out1)
+        out2 = self.layernorm2(attn2 + inputs)
 
         # Feed-forward
         ffn_output = self.ffn(out2)
@@ -540,8 +540,10 @@ class Mesoformer(keras.Model):
         self.decoder_input_projection = keras.layers.Dense(self.d_model, name='decoder_input_projection')
 
         # Dense layers for the output 
-        self.dense = build_dense_stack(num_dense_layers=self.num_dense_layers,
+        self.regression_dense = build_dense_stack(num_dense_layers=self.num_dense_layers,
                                         dense_units=self.dense_units)
+        self.classification_dense = build_dense_stack(num_dense_layers=self.num_dense_layers,
+                                                      dense_units=self.dense_units,)
 
         # batch normalization layers
         self.encoder_range_bn = keras.layers.BatchNormalization(name='encoder_range_bn')
@@ -568,7 +570,7 @@ class Mesoformer(keras.Model):
         """
         # The output shape of the model would be batch,size, decoder stations, 1 for the rainfall estimates and batch,size, decoder stations, 1 for the classification task.
         # Assuming the input_shape is a dictionary with keys 'encoder_range', 'encoder_no_range', 'decoder_input', and 'radar_input'
-        return [input_shape['decoder_input'][0], input_shape['decoder_input'][1], 1], [input_shape['decoder_input'][0], input_shape['decoder_input'][1], 1]
+        return [input_shape['decoder_input'][0], input_shape['decoder_input'][1], 1], [input_shape['decoder_input'][0], input_shape['decoder_input'][1], 1], [input_shape['decoder_input'][0], input_shape['decoder_input'][1], 1] 
 
     def build(self, input_shape):
         '''
@@ -711,33 +713,36 @@ class Mesoformer(keras.Model):
             # The decoder inputs should be the same shape as the encoder outputs    
             decoder_outputs = self.transformer_decoder_layers[_ + 1](decoder_outputs, x)
 
-        # Dense layers for output 
-        inter_outputs = self.dense(decoder_outputs)
-        # We will have 2 outputs for the dense layers: 
+        # Dense layers for the outputs (split the dense stacks)
+        inter_outputs = self.classification_dense(decoder_outputs)
+        inter_outputs2 = self.regression_dense(decoder_outputs) 
+        # We will have 2 outputs for the dense layers:   
         # 1. Output for the regression task (e.g., Precipitation rate estimation)
         # 2. Output for the classification task (e.g., Rain classification)
         
-        # Classification output
+        # Classification output (sigmoid activation for binary classification)
         out2 = self.classification_layer(inter_outputs)
         # Ensure the output is 0 or 1 for classification task instead of probabilities 
-        out2 = keras.ops.round(out2)  # Round the output to get binary classification (0 or 1) 
+        # out2 = keras.ops.round(out2)  # Round the output to get binary classification (0 or 1) 
 
         # Regression output 
-        out = self.output_layer(inter_outputs) + 1
+        out = self.output_layer(inter_outputs2) + 1
 
         # stop the flow of gradients for the classification output 
 
         nogo_out2 = self.stop_gradient_layer2(out2)  # Stop the flow of gradients for the classification output 
+        rnogo_out2 = keras.ops.round(nogo_out2)  # Round the output to get binary classification (0 or 1)
 
         # Final regression output is the product of the regression output and the classification output 
-        reg_out = out * nogo_out2
-
+        reg_out = tf.math.multiply(out, rnogo_out2)  # Multiply the regression output with the classification output to get the final regression output
+        # reg_out = out * nogo_out2
         # Squeeze extra output dimensions
         reg_out = keras.ops.squeeze(reg_out, axis=-1)  # Remove the extra channels dimension for regression output
         out2 = keras.ops.squeeze(out2, axis=-1)  # Remove the extra channels dimension for classification output
+        out = keras.ops.squeeze(out, axis=-1)  # Remove the extra channels dimension for regression output 
 
         # Return the outputs as a list
-        return [reg_out, out2]
+        return [reg_out, out2, out]  # Regression output, classification output, and initial regression output(without multiplication with classification output)
 
 # Can replace these with Dr.Fagg's implementation of CNN stacks if needed.  
 def build_radiometer_stack(num_radiometer_layers, radiometer_filters): 
@@ -791,6 +796,7 @@ def build_dense_stack(num_dense_layers, dense_units):
     dense_stack = keras.Sequential(name = 'DenseOutputStack')
     for i in range(num_dense_layers):
         dense_stack.add(keras.layers.Dense(units=dense_units[i], activation='elu'))
+        dense_stack.add(keras.layers.Dropout(0.25))
 
     return dense_stack
 

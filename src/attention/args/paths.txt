@@ -1,9 +1,4 @@
---data_dir=/home/vishnupk/ai2es/vishnupk/mesonet/radar/
---radar_path=/home/vishnupk/ai2es/vishnupk/mesonet/radar_images/
---mesonet_path=/home/vishnupk/ai2es/vishnupk/mesonet/radar/
---radiometer_path=/home/vishnupk/ai2es/vishnupk/mesonet/radiometer/
---cache_path=/home/vishnupk/ai2es/vishnupk/mesonet/combined/2020/tf_datasets/
---save_path=/scratch/vishnupk/datasets/
+--dataset_path=/home/vishnupk/ai2es/vishnupk/mesoformer/radar/
 --save_model
---model_path=/scratch/vishnupk/models/
---model_name=Transformer
+--model_path=/scratch/vishnupk/models/Mesoformer/
+--model_name=Mesoformer
