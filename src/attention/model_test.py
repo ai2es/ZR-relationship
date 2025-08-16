@@ -62,11 +62,11 @@ def check_patches_shapes():
 def create_args():
     """
     Function to return the  args for the model.
-    """
+    """ 
     args = argparse.Namespace(
         d_model = 256,
         num_layers = 2,
-        num_heads = 4,   
+        num_heads = 8,   
         patch_size_lat = 16,  # Number of latitude points in each patch
         patch_size_lon = 16,  # Number of longitude points in each patch
         start_lat = 40.47658,
@@ -76,11 +76,12 @@ def create_args():
         dff = 512,  # Dimension of the feed-forward network 
         embed_dim = 64,
         num_radiometer_layers = 7,  # Number of radiometer layers 
+        # Expand before Max-Pooling 
         radiometer_filters = [8, 8, 16, 16, 32, 64, 128],  # Number of filters in the radiometer layers
         num_radar_layers = 5,  # Number of radar layers
         radar_filters = [8, 16,32,64,128],  # Number of filters in the radar layers
         num_dense_layers = 2,  # Number of dense layers 
-        dense_units = [64,128],  # Number of units in the dense layers
+        dense_units = [128, 64],  # Number of units in the dense layers
     ) 
 
     return args
@@ -94,8 +95,8 @@ def create_model():
 
     # Load the sample dataset
 
-    sample_inputs = tf.data.Dataset.load('/home/vishnupk/ai2es/datasets/radar/radar_dataset1.tfdataset')  # Load the sample dataset
-    sample_inputs = sample_inputs.batch(4) # Batch the dataset to create a sample input 
+    sample_inputs = tf.data.Dataset.load('/home/vishnupk/ai2es/vishnupk/mesoformer/radar/2022/rdr202201_tfdataset')  # Load the sample dataset
+    sample_inputs = sample_inputs.batch(4).take(10) # Batch the dataset to create a sample input 
 
     model = Mesoformer(args)
 
@@ -109,14 +110,15 @@ def create_model():
 
 
     # Compile the model
-    model.compile(optimizer='adam', loss='mse', metrics=['mae']) 
+    model.compile(optimizer='adam', loss=['mse','binary_crossentropy'], metrics=['mae', 'binary_accuracy'])  # Compile the model with a simple loss and metrics
     print("Model compiled successfully!") 
 
+    # model.summary(expand_nested = True)  # Print the model summary to verify its structure
     # Fit the model to ensure it can process the inputs 
-    model.fit(sample_inputs, epochs=1)  # Fit the model to ensure it can process the inputs
+    model.fit(sample_inputs, epochs=5, steps_per_epoch=2)  # Fit the model to ensure it can process the inputs
     # Check if the model can process the sample inputs
-    model.predict(sample_inputs, steps=10)  # Predict with the sample inputs to ensure it works 
-    
+    model.predict(sample_inputs, steps=10)  # Predict with the sample inputs to ensure it works
+
     # output = model(sample_inputs) 
     # output = model(sample)
 
@@ -129,7 +131,6 @@ if __name__ == "__main__":
     # check_positional_encoding_shapes() 
     # check_patches_shapes()
     model = create_model() 
-
 
     print(model.summary()) # Print the model summary to verify its structure
     print("Model created successfully!")

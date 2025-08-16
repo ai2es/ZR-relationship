@@ -39,6 +39,7 @@ def add_radiometer_features(data):
 
     # if the name is ALBA replace it with VOOR and so on  (station name change)
     stations = ['VOOR' if s == 'ALBA' else s for s in stations] 
+    stations = ['VOOR' if s == 'ALB2' else s for s in stations]
     stations = ['SOUT' if s == 'EHAM' else s for s in stations]
     stations = ['ONTA' if s == 'WEBS' else s for s in stations]
 
@@ -97,10 +98,10 @@ if __name__ == '__main__':
     out_path = f'/ourdisk/hpc/ai2es/vishnupk/mesonet/combined/{args.year}/{args.year}{month}_combined.nc'
    
     # LOAD DATA 
-    mesonet = xr.open_mfdataset(mesonet_files, combine='by_coords', parallel=True, chunks={'time': 10}, preprocess=preprocess_mesonet)  
+    mesonet = xr.open_mfdataset(mesonet_files, combine='by_coords', chunks={'time': 10}, preprocess=preprocess_mesonet)  
     print('Mesonet data loaded') 
 
-    radiometer = xr.open_mfdataset(radiometer_files, combine='by_coords', parallel=True, chunks={'time': 10})
+    radiometer = xr.open_mfdataset(radiometer_files, combine='by_coords', chunks={'time': 10})
     print('Radiometer data loaded') 
     
     mesonet = mesonet.interp(time_5M=radiometer.time, method='nearest', kwargs={'fill_value': 'extrapolate'})
