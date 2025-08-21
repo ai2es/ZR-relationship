@@ -1,4 +1,5 @@
-from ast import Store
+from ast import Store, mod
+from math import log
 
 import test
 import tensorflow as tf 
@@ -20,6 +21,7 @@ from keras_hub.layers import TransformerEncoder, TransformerDecoder
 from Encoding import LatLonEmbedding 
 import matplotlib.pyplot as plt 
 from dataset_loader import DatasetLoaderV3 as DatasetLoader   
+from tensorflow.keras.callbacks import ReduceLROnPlateau
 
 from utils import get_next_experiment_number
 import warnings
@@ -44,6 +46,13 @@ def list_of_ints(arg):
     It is used to parse the command line arguments. 
     '''
     return [int(x) for x in arg.split(',')]
+
+def list_of_floats(arg):
+    '''
+    This function converts a string of comma separated values into a list of floats. 
+    It is used to parse the command line arguments. 
+    '''
+    return [float(x) for x in arg.split(',')]
 
 def create_args():
     """
@@ -80,7 +89,10 @@ def create_args():
     # --------------- Experiment Parameters -------------- 
     parser.add_argument('--nogo', action='store_true', help='Disable Experiment')
     parser.add_argument('--learning_rate', type=float, default=0.0001, help='Learning rate for the model')
+    parser.add_argument('--loss_weights', type=list_of_floats, default='1.0,1.0,1.0', help='Loss weights for the model')
     # Since it is a combination problem we want to set the metrics by default to 'mae' and 'binary_accuracy' 
+    parser.add_argument('--loss', type=list_of_strings, default='mse,binary_crossentropy,mse', help='Loss functions to use for the model')
+    parser.add_argument('--metrics', type=list_of_strings, default='root_mean_squared_error,binary_accuracy,root_mean_squared_error', help='Metrics to use for the model')
     # parser.add_argument('--metrics', type=list_of_strings, default='rmse', help='Metrics to use for the model')
     parser.add_argument('--optimizer', type=str, default='adam', help='Optimizer to use for the model')
     parser.add_argument('--steps_per_epoch', type=int, default=100, help='Steps per epoch for training') 
@@ -91,7 +103,11 @@ def create_args():
     parser.add_argument('--testing_split', type=float, default=0.2, help='Testing split for the model') 
     parser.add_argument('--validation_steps', type=int, default=100, help='Number of validation steps per epoch') 
     parser.add_argument('--clipnorm', type=float, default=0.0001, help='Clipnorm for the optimizer') 
-
+    parser.add_argument('--l1', type=float, default=None, help='L1 regularization factor for the model')
+    parser.add_argument('--l2', type=float, default=None, help='L2 regularization factor for the model')
+    parser.add_argument('--Dropout_rate', type=float, default=0.1, help='Dropout rate for the model') 
+    parser.add_argument('--attention_dropout', type=float, default=0.1, help='Dropout rate for the attention layers')
+    parser.add_argument('--spatial_dropout', type=float, default=0.1, help='Spatial dropout rate for the model')  # Spatial dropout rate for the model
     # --------------- WandB Parameters --------------
     parser.add_argument('--use_wandb', action='store_true', help='Use Weight and Biases for logging')
     parser.add_argument('--wandb_project', type=str, default='Mesoformer', help='WandB project name')
@@ -327,7 +343,12 @@ def add_weights(inputs, y):
     It adds a weight of 1.0 for non-zero target variables and 0.1 for zero target variables.
     """
     y1_float = tf.cast(y[1], tf.float32)
-    weights = tf.where(tf.equal(y1_float, 0.0), tf.constant(0.1, dtype=tf.float32), tf.constant(1.0, dtype=tf.float32))
+    weights = tf.where(tf.equal(y1_float, 0.0), tf.constant(0.1, dtype=tf.float32), y[0]/10)
+    
+    # Where weights are greater than 1 set it to 2 -> this is to set high weights to the heavy rainfall cases. 
+    # forcing the model to learn more about these cases
+    weights = tf.where(weights > 1, 2.0, weights)
+
     return inputs, y, weights
 
 def add_additional_output(inputs, y):
@@ -340,7 +361,8 @@ def add_additional_output(inputs, y):
 
     # Repeat the regression variable to match the shape of model outputs
     y1, y2 = y
-    y3 = y1  # or tf.zeros_like(y1), if needed
+    y3 = y1  # Copy the regression variable
+    # y3 = tf.math.log(y1 + 1e-8)  # Log output
     return inputs, (y1, y2, y3)
 
 # Replace the dataset values inf, -inf, nan with 0
@@ -355,6 +377,35 @@ def replace_inf_nan(inputs, y):
 def pick_station(inputs): 
 
     return None
+
+# --------------- Experiment -----------
+
+def check_loss_keras_readable(loss_list):
+    knownlosses = ['mean_squared_error',  'mse', 'mean_absolute_error', 'mae', 'mean_absolute_percentage_error',
+                    'mape', 'mean_squared_logarithmic_error', 'msle', 'cosine_similarity', 'huber', 'log_cosh',
+                    'binary_crossentropy', 'categorical_crossentropy', 'sparse_categorical_crossentropy', 'hinge',
+                    'squared_hinge', 'categorical_hinge', 'kullback_leibler_divergence', 'poisson', 'cosine_similarity']
+    readable_losses = []
+    for loss in loss_list:
+        if loss in knownlosses:
+            readable_losses.append(loss)
+        else:
+            raise ValueError(f"Unknown loss function: {loss}. Please use one of the known losses: {knownlosses}")
+    return readable_losses
+
+def check_metrics_keras_readable(metrics_list):
+    knownmetrics = ['accuracy', 'binary_accuracy', 'categorical_accuracy', 'sparse_categorical_accuracy', 'top_k_categorical_accuracy',
+                    'mean_squared_error', 'root_mean_squared_error', 'mean_absolute_error', 'mean_absolute_percentage_error',
+                    'cosine_similarity', 'binary_crossentropy', 'categorical_crossentropy', 'sparse_categorical_crossentropy', 'kl_divergence']
+    readable_metrics = []
+    for metric in metrics_list:
+        if metric in knownmetrics:
+
+            readable_metrics.append(metric)
+        else:
+            raise ValueError(f"Unknown metric function: {metric}. Please use one of the known metrics: {knownmetrics}. "
+                             f"If you think it is a valid metric please add it to the list as it is still in beta version.")
+    return readable_metrics
 
 # ---------------- Plots ----------------
 
@@ -392,7 +443,7 @@ def make_scatter_plot(predictions_df, name='scatter_plot'):
     print(f'Making scatter plot for {name}...')  # Print a message to indicate the scatter plot is being made
 
     # Make Scatter plots for the predictions 
-    plt.figure(figsize=(12, 6))  # Create a figure for the scatter plot
+    plt.figure(figsize=(12, 12))  # Create a figure for the scatter plot
     plt.scatter(predictions_df['Actual Values'], predictions_df['Model Estimation'], label='Model Estimation', color='green', alpha=0.5)  # Scatter plot for model estimation
     plt.scatter(predictions_df['Actual Values'], predictions_df['Model Raw Estimation'], label='Model Raw Estimation', color='purple', alpha=0.5)  # Scatter plot for model raw estimation
     # Draw XY line for reference 
@@ -466,6 +517,7 @@ def execute_exp(args):
     # Shuffle and batch the training dataset 
     train_dataset = dataset.repeat().shuffle(buffer_size=100).batch(args.batch_size)  # Shuffle and batch the training dataset
     val_dataset = val_dataset.shuffle(buffer_size=100).batch(args.batch_size)  # Batch the validation dataset
+    repeat_val_dataset = val_dataset.repeat()  # Repeat the validation dataset for validation steps
     test_dataset = test_dataset.batch(args.batch_size)
 
     # If we are having a GPU, I want to prefetch the data to the GPU for performance optimization 
@@ -474,14 +526,12 @@ def execute_exp(args):
         print("GPU is available, prefetching data to GPU for performance optimization...")
         # Prefetch to device for performance optimization, Needs to be the last step in pipeline
         train_dataset = train_dataset.apply(tf.data.experimental.prefetch_to_device('/device:GPU:0'))  # Prefetch the training dataset to the GPU for performance optimization 
-        val_dataset = val_dataset.apply(tf.data.experimental.prefetch_to_device('/device:GPU:0'))  # Prefetch the validation dataset to the GPU for performance optimization
+        repeat_val_dataset = repeat_val_dataset.apply(tf.data.experimental.prefetch_to_device('/device:GPU:0'))  # Prefetch the validation dataset to the GPU for performance optimization
     except Exception as e:
         print(f"Error occurred while prefetching data to GPU: {e}")
         print("No GPU available, Fallback to prefetching data to CPU...")
         train_dataset = train_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the training dataset to the CPU for performance optimization
-        val_dataset = val_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the validation dataset to the CPU for performance optimization
-    
-    
+        repeat_val_dataset = repeat_val_dataset.prefetch(tf.data.AUTOTUNE)  # Prefetch the validation dataset to the CPU for performance optimization
     
     # print('Creating a Test input for the model to initialize it...')  # Print a message to indicate the model is being initialized
     # sample_batch = next(iter(train_dataset))  # Get a sample batch from the dataset
@@ -514,31 +564,63 @@ def execute_exp(args):
     model = keras.Model(inputs=model_inputs, outputs=[rr, classifier, rrr])  # Create the Keras model with the specified inputs and outputs
     print("Model created successfully!")  # Print a message to indicate the model is created
 
+    dummy = {
+        "decoder_input":    tf.zeros([1, 1, 2], dtype=tf.float32),
+        "encoder_no_range": tf.zeros([1, 10, 55], dtype=tf.float32),
+        "encoder_range":    tf.zeros([1, 10, 173, 13], dtype=tf.float32),
+        "radar_input":      tf.zeros([1, 454, 798, 1], dtype=tf.float32),
+    }
+    _ = model(dummy, training=False)  # forces build
+    # model.summary(expand_nested=True, show_trainable=True, line_length=150)
+    # print(model.summary(expand_nested=True))  # Print the model summary to see the architecture and parameters
+
     print("Compiling the model...")  # Print a message to indicate the model is being compiled
+
+    # Check if the loss functions are readable by Keras
+    args.loss = check_loss_keras_readable(args.loss)  # Check if the loss functions are readable by Keras
+    args.metrics = check_metrics_keras_readable(args.metrics)  # Check if the metrics are readable by Keras
+
+
     # compile the model with the specified optimizer and loss function
-    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, clipnorm=args.clipnorm),  # Use AdamW optimizer with a learning rate and gradient clipping
-                    loss=[keras.losses.MeanSquaredError(), keras.losses.BinaryCrossentropy(), keras.losses.MeanSquaredError()],  # Use Mean Squared Error for regression and Binary Crossentropy for classification
-                    metrics=[keras.metrics.RootMeanSquaredError(), keras.metrics.BinaryAccuracy(), keras.metrics.RootMeanSquaredError()],  # Use Root Mean Squared Error for regression and Binary Accuracy for classification
-                    loss_weights=[1, 0, 0],  # Set the loss weights for each output
+    model.compile(optimizer=tf.keras.optimizers.AdamW(learning_rate=args.learning_rate, 
+                                                      clipnorm=args.clipnorm, 
+                                                      weight_decay=1e-4
+                                                      ),  # Use AdamW optimizer with a learning rate and gradient clipping
+                    loss=args.loss,  # Use Mean Squared Error for regression and Binary Crossentropy for classification
+                    metrics=args.metrics,  # Use Root Mean Squared Error for regression and Binary Accuracy for classification
+                    loss_weights=args.loss_weights,  # Set the loss weights for each output
                     )  # Compile the model with a simple loss and metrics
     print("Model compiled successfully!")  # Print a message to indicate successful compilation
 
     # Early stopping
-    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', mode='min', patience=args.patience, restore_best_weights=True)
+    early_stopping = tf.keras.callbacks.EarlyStopping(monitor='val_loss', 
+                                                      mode='min', 
+                                                      patience=args.patience, 
+                                                      restore_best_weights=True)
+
+    # LR scheduler 
+    reduce_lr = ReduceLROnPlateau(
+                                    monitor='val_loss',    
+                                    factor=0.5,           
+                                    patience=5,           
+                                    min_lr=5e-7,           
+                                    verbose=1
+                                    )
 
     ## Model Summary
-    # model.summary(expand_nested = True)  # Print the model summary to see the architecture and parameters
+    # print(model.summary(expand_nested = True))  # Print the model summary to see the architecture and parameters
 
     # Fit the model to the dataset
     history = model.fit(train_dataset,
             epochs=args.epochs,
-            validation_data = val_dataset,  # Use the validation dataset for validation
+            validation_data = repeat_val_dataset,  # Use the validation dataset for validation
             steps_per_epoch=args.steps_per_epoch,
             validation_steps=args.validation_steps,  # Set validation steps
             verbose=1,    
             callbacks=[
                 early_stopping,  # Use early stopping to prevent overfitting
                 WandbMetricsLogger(),  # Log the metrics to Weights and Biases
+                reduce_lr,  # Use the learning rate scheduler
             ]
         ) 
 
@@ -612,8 +694,8 @@ def execute_exp(args):
     for batch in val_dataset:
         actual_values.extend(batch[1][0].numpy())  # Assuming 'label' is the key for actual values in the dataset
         actual_class.extend(batch[1][1].numpy())  # Assuming 'class' is the key for actual classes in the dataset
-    val_predictions_df['Actual Values'] = actual_values[:len(predictions_df)]  # Add actual values to the DataFrame, ensuring the length matches predictions
-    val_predictions_df['Actual Class'] = actual_class[:len(predictions_df)]  # Add actual classes to the DataFrame, ensuring the length matches predictions 
+    val_predictions_df['Actual Values'] = actual_values[:len(val_predictions_df)]  # Add actual values to the DataFrame, ensuring the length matches predictions
+    val_predictions_df['Actual Class'] = actual_class[:len(val_predictions_df)]  # Add actual classes to the DataFrame, ensuring the length matches predictions 
     
     make_prediction_plot(val_predictions_df, name= 'VALIDATION')  # Call the function to make a prediction plot for validation data
     make_scatter_plot(val_predictions_df, name='VALIDATION')  # Call the function to make a scatter plot for validation data

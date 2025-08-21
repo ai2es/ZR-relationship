@@ -356,17 +356,17 @@ class Encoder(keras.layers.Layer):
     """
     Transformer Encoder block. 
     """
-    def __init__(self, num_heads, intermediate_dim, **kwargs):
+    def __init__(self, num_heads, intermediate_dim, kernel_regularizer, Dropout_rate=0.1, **kwargs):
         super().__init__(**kwargs)
-        self.mha = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='encoder_mha')
+        self.mha = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, kernel_regularizer=kernel_regularizer, name='encoder_mha')
         self.ffn = keras.Sequential([
-            keras.layers.Dense(intermediate_dim, activation="elu", name='encoder_ffn_dense1'),
-            keras.layers.Dense(intermediate_dim, name='encoder_ffn_dense2'),
+            keras.layers.Dense(intermediate_dim, activation="elu", kernel_regularizer=kernel_regularizer, name='encoder_ffn_dense1'),
+            keras.layers.Dense(intermediate_dim, kernel_regularizer=kernel_regularizer, name='encoder_ffn_dense2'),
         ], name='encoder_ffn')
         self.layernorm1 = keras.layers.LayerNormalization(epsilon=1e-6, name='encoder_ln1')
         self.layernorm2 = keras.layers.LayerNormalization(epsilon=1e-6, name='encoder_ln2')
-        self.dropout1 = keras.layers.Dropout(0.2, seed=42, name='encoder_drop1')
-        self.dropout2 = keras.layers.Dropout(0.2, seed=42, name='encoder_drop2')
+        self.dropout1 = keras.layers.Dropout(Dropout_rate)
+        self.dropout2 = keras.layers.Dropout(Dropout_rate)
 
     def call(self, inputs, training=False):
         attn_output = self.mha(query=inputs, value=inputs, key=inputs)
@@ -399,20 +399,20 @@ class Decoder(keras.layers.Layer):
     """
     Transformer Decoder block.
     """
-    def __init__(self, num_heads, intermediate_dim, **kwargs):
+    def __init__(self, num_heads, intermediate_dim, kernel_regularizer, Dropout_rate=0.1, **kwargs):
         super().__init__(**kwargs)
         # self.mha1 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='decoder_self_attn')
-        self.mha2 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, name='decoder_enc_dec_attn')
+        self.mha2 = keras.layers.MultiHeadAttention(num_heads=num_heads, key_dim=intermediate_dim, kernel_regularizer=kernel_regularizer, name='decoder_enc_dec_attn')
         self.ffn = keras.Sequential([
-            keras.layers.Dense(intermediate_dim, activation="elu", name='decoder_ffn_dense1'),
-            keras.layers.Dense(intermediate_dim, name='decoder_ffn_dense2'),
+            keras.layers.Dense(intermediate_dim, activation="elu", kernel_regularizer=kernel_regularizer, name='decoder_ffn_dense1'),
+            keras.layers.Dense(intermediate_dim, kernel_regularizer=kernel_regularizer, name='decoder_ffn_dense2'),
         ], name='decoder_ffn')
         # self.layernorm1 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln1')
         self.layernorm2 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln2')
         self.layernorm3 = keras.layers.LayerNormalization(epsilon=1e-6, name='decoder_ln3')
-        # self.dropout1 = keras.layers.Dropout(0.2, name='decoder_drop1')
-        self.dropout2 = keras.layers.Dropout(0.2, name='decoder_drop2')
-        self.dropout3 = keras.layers.Dropout(0.2, name='decoder_drop3')
+        # self.dropout1 = keras.layers.Dropout(0.4, name='decoder_drop1')
+        self.dropout2 = keras.layers.Dropout(Dropout_rate, name='decoder_drop2')
+        self.dropout3 = keras.layers.Dropout(Dropout_rate, name='decoder_drop3')
 
     def call(self, inputs, encoder_output, training=False, return_attention_weights=False):
         # Self-attention over decoder inputs
@@ -470,6 +470,11 @@ class Mesoformer(keras.Model):
                  num_radar_layers=1,
                  num_dense_layers=1,
                  dense_units=None,
+                 l1=None,
+                 l2=None,
+                 Dropout_rate=0.1,
+                 attention_dropout=0.1,
+                 spatial_dropout=0.1,
                  **kwargs):
         """
         Accepts all possible args from argparse, ignores unknown ones, and sets defaults for all model-relevant args.
@@ -480,7 +485,8 @@ class Mesoformer(keras.Model):
             'radiometer_filters', 'num_radiometer_layers',
             'radar_filters', 'num_radar_layers',
             'num_dense_layers', 'dense_units',
-            'radiometer_stack_args', 'radar_stack_args', 'dense_stack_args'
+            'radiometer_stack_args', 'radar_stack_args', 'dense_stack_args',
+            'l1', 'l2', 'Dropout_rate', 'attention_dropout', 'spatial_dropout'
         ]
         filtered_kwargs = {k: v for k, v in kwargs.items() if k in known_args}
         super().__init__(**filtered_kwargs)
@@ -498,8 +504,29 @@ class Mesoformer(keras.Model):
         self.num_radar_layers = num_radar_layers
         self.num_dense_layers = num_dense_layers
         self.dense_units = dense_units
+        self.l1 = l1
+        self.l2 = l2
+        self.Dropout_rate = Dropout_rate
+        self.attention_dropout = attention_dropout
+        self.spatial_dropout = spatial_dropout
 
         self.extra_args = filtered_kwargs  # Store extra args for reproducibility/debugging
+
+        # Build kernel 
+        if self.l1 is not None:
+            if self.l2 is not None:
+                # if both l1, l2 are given we will use this 
+                self.kernel_regularizer = keras.regularizers.l1_l2(l1=self.l1, l2=self.l2)
+            else:
+                # if only l1 is given we will use this 
+                self.kernel_regularizer = keras.regularizers.l1(self.l1)
+
+        elif self.l2 is not None:
+            # if only l2 is given we will use this 
+            self.kernel_regularizer = keras.regularizers.l2(self.l2)
+        else:
+            # if neither l1 nor l2 is given we will not use any regularization 
+            self.kernel_regularizer = None
 
         # Lat Lon Embedding layer 
         self.latLon_embedding_encoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)
@@ -507,7 +534,9 @@ class Mesoformer(keras.Model):
 
         # Radiometer Stack 
         self.radiometerStack = build_radiometer_stack(num_radiometer_layers=self.num_radiometer_layers,
-                                                      radiometer_filters=self.radiometer_filters)
+                                                      radiometer_filters=self.radiometer_filters,
+                                                      Dropout_rate=self.spatial_dropout,
+                                                      kernel_regularizer=self.kernel_regularizer)
 
         # Extract radar patch layer 
         self.extract_patch_layer_encoder = ExtractPatchVectorized()
@@ -516,10 +545,16 @@ class Mesoformer(keras.Model):
     
         # Build CNN for the radar data 
         self.radarStack = build_radar_stack(num_radar_layers=self.num_radar_layers,
-                                             radar_filters=self.radar_filters)
+                                             radar_filters=self.radar_filters,
+                                             Dropout_rate=self.spatial_dropout,
+                                             kernel_regularizer=self.kernel_regularizer,
+                                             )
 
         self.radarStack1 = build_radar_stack(num_radar_layers=self.num_radar_layers,
-                                             radar_filters=self.radar_filters)
+                                             radar_filters=self.radar_filters,
+                                             Dropout_rate=self.spatial_dropout,
+                                             kernel_regularizer=self.kernel_regularizer,
+                                             )
         # Concatenate Layers
         self.concat_layer_encoder = keras.layers.Concatenate(name='concat_layer_encoder')
         self.concat_layer_encoder1 = keras.layers.Concatenate(name='concat_layer_encoder1')
@@ -527,11 +562,11 @@ class Mesoformer(keras.Model):
 
         # Transformer Encoder and Decoder layers
         self.transformer_encoder_layers = [
-            Encoder(num_heads=self.num_heads, intermediate_dim=self.d_model, name=f'transformer_encoder_{i}')
+            Encoder(num_heads=self.num_heads, intermediate_dim=self.d_model, kernel_regularizer = self.kernel_regularizer , Dropout_rate=self.attention_dropout, name=f'transformer_encoder_{i}')
             for i in range(self.num_layers)
         ]
         self.transformer_decoder_layers = [
-            Decoder(num_heads=self.num_heads, intermediate_dim=self.d_model, name=f'transformer_decoder_{i}')
+            Decoder(num_heads=self.num_heads, intermediate_dim=self.d_model, kernel_regularizer = self.kernel_regularizer , Dropout_rate=self.attention_dropout, name=f'transformer_decoder_{i}')
             for i in range(self.num_layers)
         ]
 
@@ -541,9 +576,13 @@ class Mesoformer(keras.Model):
 
         # Dense layers for the output 
         self.regression_dense = build_dense_stack(num_dense_layers=self.num_dense_layers,
-                                        dense_units=self.dense_units)
+                                        dense_units=self.dense_units,
+                                        kernel_regularizer=self.kernel_regularizer,
+                                        Dropout_rate=self.Dropout_rate)
         self.classification_dense = build_dense_stack(num_dense_layers=self.num_dense_layers,
-                                                      dense_units=self.dense_units,)
+                                                      dense_units=self.dense_units,
+                                                      kernel_regularizer=self.kernel_regularizer,
+                                                      Dropout_rate=self.Dropout_rate)
 
         # batch normalization layers
         self.encoder_range_bn = keras.layers.BatchNormalization(name='encoder_range_bn')
@@ -598,6 +637,10 @@ class Mesoformer(keras.Model):
             'num_radar_layers': self.num_radar_layers,
             'num_dense_layers': self.num_dense_layers,
             'dense_units': self.dense_units,
+            'l1': self.l1,
+            'l2': self.l2,
+            'Dropout_rate': self.Dropout_rate,
+            'spatial_dropout': self.spatial_dropout,
         })
         return config
     
@@ -629,7 +672,7 @@ class Mesoformer(keras.Model):
         encoder_inputs2 = inputs['encoder_no_range']
         decoder_inputs = inputs['decoder_input']
         radar_inputs = inputs['radar_input']
-        # Inputs 
+        # Inputs for the encoder and decoder pipelines
 
         # ENCODER PIPELINE:
         # MESONET INPUTS(encoder_inputs2):
@@ -652,8 +695,9 @@ class Mesoformer(keras.Model):
 
         # RADAR INPUTS (radar_inputs, encoder_inputs2 has lat/lon information):
         # Batch Normalization for the radar inputs
-        radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs 
+        # radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs 
         radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_inputs2)
+        radar_patches = self.radar_input_bn(radar_patches)  # Normalize the radar patches
         radar_features = self.radarStack(radar_patches)
         radar_features = keras.ops.squeeze(radar_features, axis=-2)  # Remove the extra dimensions
         radar_features = keras.ops.squeeze(radar_features, axis=-2)  # Get the shape of the radar
@@ -726,8 +770,8 @@ class Mesoformer(keras.Model):
         # out2 = keras.ops.round(out2)  # Round the output to get binary classification (0 or 1) 
 
         # Regression output 
-        out = self.output_layer(inter_outputs2) + 1
-
+        out = self.output_layer(inter_outputs2) + 1 # Elu for regression task
+        # out = self.output_layer(inter_outputs2)  # Linear activation for regression task 
         # stop the flow of gradients for the classification output 
 
         nogo_out2 = self.stop_gradient_layer2(out2)  # Stop the flow of gradients for the classification output 
@@ -745,7 +789,7 @@ class Mesoformer(keras.Model):
         return [reg_out, out2, out]  # Regression output, classification output, and initial regression output(without multiplication with classification output)
 
 # Can replace these with Dr.Fagg's implementation of CNN stacks if needed.  
-def build_radiometer_stack(num_radiometer_layers, radiometer_filters): 
+def build_radiometer_stack(num_radiometer_layers, radiometer_filters, kernel_regularizer=None, Dropout_rate=0.1): 
     '''
     This function builds the radiometer stack for the Mesoformer model.
     It creates a CNN stack with the specified number of layers and filters.
@@ -757,13 +801,15 @@ def build_radiometer_stack(num_radiometer_layers, radiometer_filters):
         A keras Sequential model representing the radiometer stack.
     '''
     radiometer_stack = keras.Sequential(name = 'RadiometerCNNStack')
-    for i in range(num_radiometer_layers):
-        radiometer_stack.add(keras.layers.Conv2D(filters=radiometer_filters[i], kernel_size=(1, 9), activation='elu', padding='same'))
+    for i in range(len(radiometer_filters)):
+        radiometer_stack.add(keras.layers.Conv2D(filters=radiometer_filters[i], kernel_size=(1, 9), activation='elu', padding='same', kernel_regularizer=kernel_regularizer))
+        radiometer_stack.add(keras.layers.SpatialDropout2D(rate=Dropout_rate))
+        radiometer_stack.add(keras.layers.Conv2D(filters=radiometer_filters[i], kernel_size=(1, 9), activation='elu', padding='same', kernel_regularizer=kernel_regularizer))
         radiometer_stack.add(keras.layers.MaxPooling2D(pool_size=(1, 2)))
     
     return radiometer_stack
 
-def build_radar_stack(num_radar_layers, radar_filters):
+def build_radar_stack(num_radar_layers, radar_filters, kernel_regularizer = None, Dropout_rate=0.1):
     '''
     This function builds the radar stack for the Mesoformer model.
     It creates a CNN stack with the specified number of layers and filters.
@@ -775,14 +821,15 @@ def build_radar_stack(num_radar_layers, radar_filters):
         A keras Sequential model representing the radar stack.
     '''
     radar_stack = keras.Sequential()
-    for i in range(num_radar_layers):
-        radar_stack.add(keras.layers.Conv3D(filters=radar_filters[i], kernel_size=(1, 3, 3), activation='elu', padding='same'))
-        radar_stack.add(keras.layers.Conv3D(filters=radar_filters[i], kernel_size=(1, 3, 3), activation='elu', padding='same'))
+    for i in range(len(radar_filters)):
+        radar_stack.add(keras.layers.Conv3D(filters=radar_filters[i], kernel_size=(1, 3, 3), activation='elu', padding='same', kernel_regularizer=kernel_regularizer))
+        radar_stack.add(keras.layers.SpatialDropout3D(rate=Dropout_rate))
+        radar_stack.add(keras.layers.Conv3D(filters=radar_filters[i], kernel_size=(1, 3, 3), activation='elu', padding='same', kernel_regularizer=kernel_regularizer))
         radar_stack.add(keras.layers.MaxPooling3D(pool_size=(1, 2, 2)))
 
     return radar_stack
 
-def build_dense_stack(num_dense_layers, dense_units): 
+def build_dense_stack(num_dense_layers, dense_units, kernel_regularizer=None, Dropout_rate=0.1): 
     '''
     This function builds the dense stack for the Mesoformer model.
     It creates a dense stack with the specified number of layers and units.
@@ -794,9 +841,10 @@ def build_dense_stack(num_dense_layers, dense_units):
         A keras Sequential model representing the dense stack.
     '''
     dense_stack = keras.Sequential(name = 'DenseOutputStack')
-    for i in range(num_dense_layers):
-        dense_stack.add(keras.layers.Dense(units=dense_units[i], activation='elu'))
-        dense_stack.add(keras.layers.Dropout(0.25))
+    for i in range(len(dense_units)):
+        dense_stack.add(keras.layers.Dense(units=dense_units[i], activation='elu', kernel_regularizer=kernel_regularizer))
+        if i < len(dense_units) - 1:
+            dense_stack.add(keras.layers.Dropout(Dropout_rate))
 
     return dense_stack
 

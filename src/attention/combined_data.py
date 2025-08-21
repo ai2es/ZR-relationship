@@ -126,12 +126,19 @@ if __name__ == '__main__':
         new_combined.to_netcdf(out_path)
         print('Combined data saved')
 
+
+    # create a txt file at outpath to signal the execution is complete
+    with open(out_path.replace('.nc', '.txt'), 'w') as f:
+        f.write('Execution complete')
+    print('Execution complete file created')
+    
     # Close the datasets
     mesonet.close()
     radiometer.close()
     new_combined.close()
     combined.close()
     print('Datasets closed')
+
 
     # Exit the script
     print('Script finished')
