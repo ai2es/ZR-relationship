@@ -9,7 +9,7 @@ dask==2025.4.1
 keras-hub==0.20.0
 wheel==0.45.1
 setuptools==75.8.0
-pip==24.3.1
+pip==25.2
 Brotli==1.1.0
 MarkupSafe==3.0.2
 wrapt==1.17.1
