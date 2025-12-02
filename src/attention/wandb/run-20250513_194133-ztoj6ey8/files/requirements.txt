@@ -170,7 +170,7 @@ jupyter-lsp==2.2.5
 jupyterlab==4.3.4
 scikit-learn==1.6.1
 pandas==2.2.3
-fonttools==4.55.3
+fonttools==4.61.0
 scikit-image==0.25.0
 statsmodels==0.14.4
 matplotlib==3.10.0
