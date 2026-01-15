@@ -55,7 +55,7 @@ astunparse==1.6.3
 tensorboard==2.18.0
 rich==14.0.0
 nvidia-cusolver-cu12==11.6.3.83
-keras==3.9.2
+keras==3.13.1
 tensorflow==2.18.0
 PyYAML==6.0.2
 fsspec==2025.3.2
