@@ -162,7 +162,7 @@ ipykernel==6.29.5
 nbformat==5.10.4
 jupyter-events==0.11.0
 nbclient==0.10.2
-nbconvert==7.16.5
+nbconvert==7.17.0
 jupyter_server==2.15.0
 notebook_shim==0.2.4
 jupyterlab_server==2.27.3
