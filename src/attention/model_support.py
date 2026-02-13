@@ -7,6 +7,16 @@ os.environ['KERAS_BACKEND'] = 'tensorflow'
 from keras.layers import Layer 
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
 
+# Geographic constants for New York State boundaries
+NY_MAX_LAT = 45.0153   # Northernmost point
+NY_MIN_LAT = 40.4772   # Southernmost point
+NY_MAX_LON = -71.7517  # Easternmost point
+NY_MIN_LON = -79.7624  # Westernmost point
+
+# Radar grid defaults
+RADAR_START_LAT = 45.015
+RADAR_START_LON = -79.755
+RADAR_SPACING = 0.01
 
 
 # I am developing a transformer model with a CNN head and a dense tail. 
@@ -21,7 +31,7 @@ class EmbedLatLon(Layer):
     # We also have a notion of normalization here. so the start and end lat lon can be normalized to 0-1 range.
     # We will set the default embedding to 64 dimensions. (32 Lat and 32 Lon each)
     # Spatially we will restrict the lat lon to be within the NY state. 
-    def __init__(self, embed_dim=64, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624, **kwargs):
+    def __init__(self, embed_dim=64, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON, **kwargs):
         '''
         
         Initialize the EmbedLatLon layer.
@@ -44,67 +54,16 @@ class EmbedLatLon(Layer):
         self.min_lon = min_lon
 
     def positional_encoding(self, position, dimensionality):
-        print(f"  positional_encoding: Input 'position' shape: {position.shape}") # Should be (None, 10, 1)
         epsilon = 1e-6
-        w = 1/(tf.cast(tf.range(dimensionality//2, dtype=tf.float32), tf.float32) + epsilon)
-        # dimensionality is self.embed_dim, let's assume 32. So dimensionality//2 is 16.
-        # w shape: (16,)
+        w = 1 / (keras.ops.cast(keras.ops.arange(dimensionality // 2, dtype=tf.float32), tf.float32) + epsilon)
 
-        encodings = tf.expand_dims(position, axis=-1) * tf.expand_dims(w, axis=0)
-        # tf.expand_dims(position, axis=-1) -> (None, 10, 1, 1)
-        # tf.expand_dims(w, axis=0) -> (1, 16)
-        # Multiplication (broadcasting): (None, 10, 1, 16)
-        print(f"  positional_encoding: 'encodings' shape before squeeze: {encodings.shape}")
+        encodings = keras.ops.expand_dims(position, axis=-1) * keras.ops.expand_dims(w, axis=0)
 
-        encodings = tf.squeeze(encodings)
-        # tf.squeeze((None, 10, 1, 16)) will remove the 1 at axis=2.
-        # Resulting encodings shape: (None, 10, 16)
-        print(f"  positional_encoding: 'encodings' shape after squeeze: {encodings.shape}")
+        sines = keras.ops.sin(encodings)
+        cosines = keras.ops.cos(encodings)
 
-        # ... (rest of positional_encoding) ...
-        pos_encoding = tf.concat([sines, cosines], axis=-1)
-        # sines and cosines will be (None, 10, 16)
-        # concat_inputs will be (None, 10, 32)
-        print(f"  positional_encoding: 'pos_encoding' shape: {pos_encoding.shape}")
-        return tf.cast(pos_encoding, dtype=tf.float32)
-
-    def positional_encoding_old(self, position, dimensionality):
-        '''
-        This function is used to create the positional encoding for the input data. 
-        The positional encoding is used to give the model a sense of the position of the station in Lat lon space. 
-
-        Args:
-            position: The position of the data in the lat lon space.
-            dimensionality: The dimensionality of the embedding space.
-
-        Returns:
-            A tensor of shape (1, position, dimensionality) representing the positional encoding.
-        '''
-    
-        epsilon = 1e-6   
-        # create n frequencies for the positional encoding 
-        w = 1/(tf.cast(tf.range(dimensionality//2, dtype=tf.float32), tf.float32) + epsilon)
-
-        encodings = tf.expand_dims(position, axis=-1) * tf.expand_dims(w, axis=0)
-        
-        # print('Encodings shape before squeeze: ', encodings.shape)
-        # remove the extra dimension that we created for the multiplication 
-        encodings = tf.squeeze(encodings) 
-
-        # print the shape of encodings
-        # print('Encodings shape: ', encodings.shape)
-        # scale encodings by 1000 
-        encodings = encodings * 1000 
-
-        # apply sin 
-        sines = tf.math.sin(encodings) 
-        # apply cos
-        cosines = tf.math.cos(encodings) 
-        pos_encoding = tf.concat([sines, cosines], axis=-1) 
-        # print('Postional encoding shape: ',pos_encoding.shape) 
-        # pos_encoding = tf.expand_dims(pos_encoding, axis=0) 
-        return tf.cast(pos_encoding, dtype=tf.float32) 
-
+        pos_encoding = keras.ops.concatenate([sines, cosines], axis=-1)
+        return keras.ops.cast(pos_encoding, dtype=tf.float32)
 
     def build(self, input_shape): 
         '''
@@ -124,25 +83,7 @@ class EmbedLatLon(Layer):
         Returns:
             The shape of the output tensor.
         '''
-        print(f"\n--- Inside EmbedLatLon.compute_output_shape ---")
-        print(f"  Input shape to compute_output_shape: {input_shape}")
-        # Check if input_shape is a TensorShape or tuple/list
-        if isinstance(input_shape, tf.TensorShape):
-            print(f"  input_shape[0]: {input_shape[0]}")
-            print(f"  input_shape[1]: {input_shape[1]}")
-        elif isinstance(input_shape, (tuple, list)):
-            print(f"  input_shape[0] (from tuple/list): {input_shape[0]}")
-            print(f"  input_shape[1] (from tuple/list): {input_shape[1]}")
-        else:
-            print(f"  Unexpected type for input_shape: {type(input_shape)}")
-
-        print(f"  self.embed_dim: {self.embed_dim}")
-        output_shp = (input_shape[0], input_shape[1], self.embed_dim * 2)
-        print(f"  Calculated output shape: {output_shp}")
-        print(f"--------------------------------------------------\n")
-        return output_shp
-
-        # return (input_shape[0], input_shape[1], self.embed_dim * 2)
+        return (input_shape[0], input_shape[1], self.embed_dim * 2)
 
     def call(self, inputs):
         '''
@@ -155,99 +96,27 @@ class EmbedLatLon(Layer):
             A tensor of shape (batch_size, stations, embed_dim) representing the embedded lat and lon.
 
         '''
-        print(f"\n--- Inside EmbedLatLon.call ---")
-        print(f"  Call method input 'inputs' shape: {inputs.shape}")
-
         # Split the inputs into lat and lon
-        lats = tf.gather(inputs, indices=[0], axis=-1)
-        lons = tf.gather(inputs, indices=[1], axis=-1)
+        lats = keras.ops.take(inputs, indices=0, axis=-1)
+        lons = keras.ops.take(inputs, indices=1, axis=-1)
 
-        # print the shapes of lats and lons 
-        # print('Lats shape: ', lats.shape)
-        # print('Lons shape: ', lons.shape)
+        # Normalize the lat and lon to 0-1 range
+        norm_lats = (lats - self.min_lat) / (self.max_lat - self.min_lat)
+        norm_lons = (lons - self.min_lon) / (self.max_lon - self.min_lon)
 
-        # Normalize the lat and lon to 0-1 range 
-        norm_lats = (lats - self.min_lat) / (self.max_lat - self.min_lat) 
-        norm_lons = (lons - self.min_lon) / (self.max_lon - self.min_lon) 
+        # Scaling is happening inside the positional encoding function now.
+        lat_positions = self.positional_encoding(norm_lats, self.embed_dim)
+        lon_positions = self.positional_encoding(norm_lons, self.embed_dim)
 
-        # Scaling is happening inside the positional encoding function now. 
-        lat_positions = self.positional_encoding(norm_lats, self.embed_dim) 
-        lon_positions = self.positional_encoding(norm_lons, self.embed_dim) 
-
-        # print the shapes of lat_positions and lon_positions
-        print('Lat positions shape: ', lat_positions.shape)
-        print('Lon positions shape: ', lon_positions.shape)
-        # Concatenate the lat and lon embeddings 
+        # Concatenate the lat and lon embeddings
         concat_inputs = tf.concat([lat_positions, lon_positions], axis=-1)
-    
-        print(f"  EmbedLatLon.call: Final 'concat_inputs' shape BEFORE return: {concat_inputs.shape}")
-        print(f"---------------------------------\n")
 
         return concat_inputs
 
 
 @keras.saving.register_keras_serializable()
-class ExtractPatchNew(Layer):
-    def __init__(self, patch_size=(32, 32), start_lat=45.015, start_lon=-79.755, spacing=0.01, **kwargs):
-        '''
-        This layer extracts a patch from the radar data based on the latitude and longitude inputs.
-        Args:
-            patch_size: The size of the patch to be extracted. Default is (32, 32).
-            start_lat: The starting latitude of the radar data. Default is 45.015 (Northernmost point in NY).
-            start_lon: The starting longitude of the radar data. Default is -79.755 (Westernmost point in NY).
-            spacing: The spacing between the radar data points. Default is 0.01 (approx 1km).
-            kwargs: Additional keyword arguments for the Layer class.
-        '''
-
-        super(ExtractPatchNew, self).__init__(**kwargs)
-        self.patch_size = patch_size
-        self.start_lat = start_lat
-        self.start_lon = start_lon
-        self.latspacing = -spacing
-
-    def build(self, input_shape):
-        '''
-        The build method is used to create the weights of the layer. 
-        We will not create any weights in this layer. 
-        '''
-        # We are not creating any weights in this layer. 
-        pass
-
-    def compute_output_shape(self, input_shape):
-        '''
-        Compute the output shape of the layer.
-
-        Args:
-            input_shape: The shape of the input tensor.
-
-        Returns:
-            The shape of the output tensor.
-        '''
-        # Assumes data to be (batch_size, stations, patches)
-        return (input_shape[0], input_shape[1], self.patch_size[0], self.patch_size[1], 1) 
-
-    def call(self, inputs, lat_lon_inputs):
-        '''
-        Call the extract_patch layer.
-
-        Args:
-            inputs: A tensor of shape (batch_size, height, width, channels) representing the radar data.
-            lat_lon_inputs: A tensor of shape (batch_size, stations, 2) where the last dimension contains [lat, lon].
-
-        Returns:
-            A tensor of shape (batch_size, stations, patch_size[0], patch_size[1], channels) representing the extracted patches.
-
-        '''
-        # Shapes not working with symbolic tensors
-        
-
-
-        return None  # Placeholder for the actual implementation
-
-
-@keras.saving.register_keras_serializable()
 class ExtractPatch(Layer):
-    def __init__(self, patch_size=(32, 32), start_lat = 45.015 , start_lon = -79.755, spacing = 0.01, decoder = False, **kwargs):
+    def __init__(self, patch_size=(32, 32), start_lat=RADAR_START_LAT, start_lon=RADAR_START_LON, spacing=RADAR_SPACING, decoder=False, **kwargs):
         '''
         This layer extracts a patch from the radar data based on the latitude and longitude inputs.
         Args:
@@ -294,66 +163,6 @@ class ExtractPatch(Layer):
         '''
         # Assumes data to be (batch_size, stations, patches)
         return (input_shape[0], self.stations, self.patch_size[0], self.patch_size[1], 1)
-
-    # @tf.function
-    # def extract_patch(self, radar_data, lat_lon_inputs, stations):
-    #     patch_h, patch_w = self.patch_size
-    #     half_h = patch_h // 2
-    #     half_w = patch_w // 2
-    #     # Pad radar_data so all patches are valid
-    #     paddings = tf.constant([[0, 0], [half_h, half_h], [half_w, half_w], [0, 0]])
-    #     radar_data_padded = tf.pad(radar_data, paddings, mode='CONSTANT', constant_values=-99.0)
-    #     batch_patches = []
-    #     for j in range(stations):
-    #         lon = tf.gather(lat_lon_inputs[0, j, :], indices=[1], axis=-1)
-    #         lat = tf.gather(lat_lon_inputs[0, j, :], indices=[0], axis=-1)
-    #         lat_idx = tf.math.abs((lat - self.start_lat)//self.latspacing)
-    #         lon_idx = tf.math.abs((lon - self.start_lon)//self.lonspacing)
-    #         lat_idx = tf.cast(lat_idx, tf.int32)
-    #         lon_idx = tf.cast(lon_idx, tf.int32)
-    #         lat_idx_pad = lat_idx[0] + half_h
-    #         lon_idx_pad = lon_idx[0] + half_w
-    #         # Always extract patch_h x patch_w
-    #         patch = radar_data_padded[:, lat_idx_pad - half_h : lat_idx_pad + half_h + (patch_h % 2),
-    #                                      lon_idx_pad - half_w : lon_idx_pad + half_w + (patch_w % 2), :]
-    #         batch_patches.append(patch)
-    #     patches = tf.stack(batch_patches, axis=1)
-    #     return patches
-    
-
-    
-    # @tf.function
-    # def extract_patch(self, radar_data, lat_lon_inputs, stations):
-    #     # Always extract patches of fixed size for every station, every batch
-    #     patch_h, patch_w = self.patch_size
-    #     half_h = patch_h // 2
-    #     half_w = patch_w // 2
-    #     # Pad radar_data so all patches are valid
-    #     paddings = tf.constant([[0, 0], [half_h, half_h], [half_w, half_w], [0, 0]])
-    #     radar_data_padded = tf.pad(radar_data, paddings, mode='CONSTANT', constant_values=-99.0)
-
-    #     batch_patches = []
-    #     for j in range(stations):
-    #         lon = tf.gather(lat_lon_inputs[0, j, :], indices=[1], axis=-1)
-    #         lat = tf.gather(lat_lon_inputs[0, j, :], indices=[0], axis=-1)
-    #         # Calculate the pixel indices based on the lat lon and spacing
-    #         lat_idx = tf.math.abs((lat - self.start_lat) // self.latspacing)
-    #         lon_idx = tf.math.abs((lon - self.start_lon) // self.lonspacing)
-    #         lat_idx = tf.cast(lat_idx, tf.int32)
-    #         lon_idx = tf.cast(lon_idx, tf.int32)
-    #         # Shift indices by half_h/half_w due to padding
-    #         lat_idx_pad = lat_idx[0] + half_h
-    #         lon_idx_pad = lon_idx[0] + half_w
-    #         # Always extract patch_h x patch_w
-    #         patch = radar_data_padded[:, lat_idx_pad - half_h : lat_idx_pad + half_h, lon_idx_pad - half_w : lon_idx_pad + half_w, :]
-    #         # If patch size is odd, add +1 to the end index
-    #         if patch_h % 2 != 0:
-    #             patch = radar_data_padded[:, lat_idx_pad - half_h : lat_idx_pad + half_h + 1, lon_idx_pad - half_w : lon_idx_pad + half_w, :]
-    #         if patch_w % 2 != 0:
-    #             patch = patch[:, :, lon_idx_pad - half_w : lon_idx_pad + half_w + 1, :]
-    #         batch_patches.append(patch)
-    #     patches = tf.stack(batch_patches, axis=1)
-    #     return patches 
 
     def call(self, inputs, lat_lon_inputs):
         '''
@@ -413,76 +222,9 @@ class ExtractPatch(Layer):
         return tf.stack(batch_patches, axis=1)  # Stack along the station axis
 
 
-        # dummy patch for testing the model building functionality 
-        # dummy_patch = tf.zeros((batch_size, stations, self.patch_size[0], self.patch_size[1], channels), dtype=tf.float32)
-        # return dummy_patch 
-
-
-
-    # def call(self, inputs, lat_lon_inputs):
-    #     '''
-    #     Call the extract_patch layer.
-
-    #     Args:
-    #         inputs: A tensor of shape (batch_size, height, width, channels) representing the radar data.
-    #         lat_lon_inputs: A tensor of shape (batch_size, stations, 2) where the last dimension contains [lat, lon].
-
-    #     Returns:
-    #         A tensor of shape (batch_size, stations, patch_size[0], patch_size[1], channels) representing the extracted patches.
-
-    #     '''
-    #     # Shapes not working with symbolic tensors
-    #     radar_data = inputs 
-    #     batch_size = radar_data.shape[0]  # Get the batch size from the radar data shape
-    #     stations = lat_lon_inputs.shape[1]  # Get the number of stations from the lat_lon inputs shape
-    #     channels = radar_data.shape[-1]  # Get the number of channels from the radar data shape
-
-    #     # Initialize an empty list to store the patches
-    #     patches = []
-
-    #     # Patch_size 
-    #     patch_idx = self.patch_size[0]//2
-    #     patch_idx = tf.cast(patch_idx, tf.int32) 
-
-    #     radar_data = tf.where(tf.math.is_nan(radar_data), tf.zeros_like(radar_data), radar_data)  # Replace NaN values with zeros 
-    #     # use the tf.function 
-    #     return self.extract_patch(radar_data, lat_lon_inputs, stations)  # Call the extract_patch function to extract the patches 
-
-    #     # Updated to handle multiple batches at the same time, still need to loop over stations. 
-        
-        # batch_patches = []
-        # for j in range(stations):
-        #     lon = tf.gather(lat_lon_inputs[0, j, :], indices=[1], axis=-1)  # Get lat lon for the 1st batch only 
-        #     lat = tf.gather(lat_lon_inputs[0, j, :], indices=[0], axis=-1)  
-
-        #     # print(f'Batch {i}, Station {j}: Lat {lat.numpy()}, Lon {lon.numpy()}')
-
-        #     # Calculate the pixel indices based on the lat lon and spacing
-        #     lat_idx = tf.math.abs((lat - self.start_lat)//self.latspacing)
-        #     lon_idx = tf.math.abs((lon - self.start_lon)//self.lonspacing)
-
-        #     # print(f'Extracting patch for batch {i}, station {j} at lat {lat.numpy()}, lon {lon.numpy()} -> indices ({lat_idx.numpy()}, {lon_idx.numpy()})') 
-        #     lat_idx = tf.cast(lat_idx, tf.int32)
-        #     lon_idx = tf.cast(lon_idx, tf.int32)
-        #     # Extract the patch
-        #     # patch = radar_data[i,0:32,0:32,:]
-        #     # patch = radar_data[i, j, lat_idx - patch_idx:lat_idx + patch_idx, lon_idx - patch_idx:lon_idx + patch_idx, :]
-        #     # Convert indices to scalar integers for slicing
-        #     # lat_idx_int = int(lat_idx.numpy().squeeze())
-        #     # lon_idx_int = int(lon_idx.numpy().squeeze())
-        #     patch = radar_data[:, lat_idx[0] - patch_idx: lat_idx[0] + patch_idx, lon_idx[0] - patch_idx: lon_idx[0] + patch_idx, :]
-
-
-        #     # print(f'Extracted patch shape for batch {i}, station {j}: {patch.shape}')
-        #     batch_patches.append(patch)
-        
-        # # Stack the patches to create a tensor of shape (batch_size, stations, patch_size[0], patch_size[1], channels)
-
-        # return tf.stack(batch_patches, axis=1)  # Stack along the station axis
-
-@keras.saving.register_keras_serializable() 
+@keras.saving.register_keras_serializable()
 class ExtractPatchVectorized(Layer):
-    def __init__(self, patch_size=(32, 32), start_lat=45.015, start_lon=-79.755, spacing=0.01, **kwargs):
+    def __init__(self, patch_size=(32, 32), start_lat=RADAR_START_LAT, start_lon=RADAR_START_LON, spacing=RADAR_SPACING, **kwargs):
         super(ExtractPatchVectorized, self).__init__(**kwargs)
         self.patch_size = patch_size
         self.start_lat = start_lat
@@ -653,7 +395,7 @@ class Decoder(keras.layers.Layer):
         # Unpack the input shapes
         try:
             decoder_input_shape, encoder_sequence_shape = input_shape
-        except:
+        except (ValueError, TypeError):
             decoder_input_shape = input_shape
         
         # The output shape of the decoder typically matches the shape of its
@@ -705,8 +447,8 @@ class Mesoformer(keras.Model):
         self.extra_args = filtered_kwargs  # Store extra args for reproducibility/debugging
 
         # Lat Lon Embedding layer 
-        self.latLon_embedding_encoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)
-        self.latLon_embedding_decoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)
+        self.latLon_embedding_encoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON)
+        self.latLon_embedding_decoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON)
 
         # Radiometer Stack 
         self.radiometerStack = build_radiometer_stack(num_radiometer_layers=self.num_radiometer_layers,
@@ -830,12 +572,7 @@ class Mesoformer(keras.Model):
         encoder_inputs2 = inputs['encoder_no_range']
         decoder_inputs = inputs['decoder_input']
         radar_inputs = inputs['radar_input']
-        # Inputs 
-
         # ENCODER PIPELINE:
-        print('Going through Encoder Pipeline...')
-        print('Encoder inputs shapes: ', encoder_inputs1.shape, encoder_inputs2.shape, decoder_inputs.shape, radar_inputs.shape)
-
 
         # MESONET INPUTS(encoder_inputs2):
         embeds = self.latLon_embedding_encoder(encoder_inputs2)
@@ -843,25 +580,6 @@ class Mesoformer(keras.Model):
         # Batch Normalization for the inputs 
         encoder_inputs1 = self.encoder_range_bn(encoder_inputs1)  # Normalize the encoder inputs with range
         encoder_inputs2 = self.encoder_no_range_bn(encoder_inputs2)  # Normalize the encoder inputs without range 
-
-        print("\n--- Debugging Concat Inputs ---")
-        print(f"Tensor 'embeds':")
-        print(f"  Type: {type(embeds)}")
-        if hasattr(embeds, 'shape'):
-            print(f"  Shape: {embeds.shape}")
-        if hasattr(embeds, 'dtype'):
-            print(f"  Dtype: {embeds.dtype}")
-        # For KerasTensors, you can also inspect `_keras_history` or `_inferred_spec` if you're really desperate,
-        # but usually `shape` and `dtype` are enough.
-
-        print(f"Tensor 'encoder_inputs2':")
-        print(f"  Type: {type(encoder_inputs2)}")
-        if hasattr(encoder_inputs2, 'shape'):
-            print(f"  Shape: {encoder_inputs2.shape}")
-        if hasattr(encoder_inputs2, 'dtype'):
-            print(f"  Dtype: {encoder_inputs2.dtype}")
-        print("-----------------------------\n")
-
 
         mesonet_inputs = self.concat_layer_encoder([embeds, encoder_inputs2])  # Concatenate the lat lon embeddings with the encoder inputs
         meso_shape = keras.ops.shape(mesonet_inputs)  # Get the shape of the mesonet inputs
@@ -873,16 +591,16 @@ class Mesoformer(keras.Model):
         # Batch Normalization for the radiometer inputs
         encoder_inputs1 = self.radiometer_input_bn(encoder_inputs1)  # Normalize the radiometer inputs
         radio_inputs = self.radiometerStack(encoder_inputs1)
-        radio_inputs = keras.ops.squeeze(radio_inputs) 
-        radio_shape = keras.ops.shape(radio_inputs)  # Get the shape of the radiometer inputs 
+        radio_inputs = keras.ops.squeeze(radio_inputs, axis=-2)
+        radio_shape = keras.ops.shape(radio_inputs)  # Get the shape of the radiometer inputs
 
 
         # RADAR INPUTS (radar_inputs, encoder_inputs2 has lat/lon information):
         # Batch Normalization for the radar inputs
-        radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs 
+        radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs
         radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_inputs2)
         radar_features = self.radarStack(radar_patches)
-        radar_features = keras.ops.squeeze(radar_features)  # Remove the extra dimensions
+        radar_features = keras.ops.squeeze(radar_features, axis=-2)  # Remove the extra dimensions
         # radar_features = tf.squeeze(radar_features) 
         # print('Radar Pipeline completed')
 
@@ -910,8 +628,7 @@ class Mesoformer(keras.Model):
         decoder_embeds = self.latLon_embedding_decoder(decoder_inputs)
         decoder_patches = self.extract_patch_layer_decoder(radar_inputs, decoder_inputs)
         decoder_radar_features = self.radarStack1(decoder_patches)
-        decoder_radar_features = keras.ops.squeeze(decoder_radar_features)  # Remove the extra dimensions
-        # decoder_radar_features = tf.squeeze(decoder_radar_features) 
+        decoder_radar_features = keras.ops.squeeze(decoder_radar_features, axis=-2)  # Remove the extra dimensions
 
         # decoder_embeds = ensure_station_axis(decoder_embeds)
         # 
@@ -970,15 +687,11 @@ class Mesoformer(keras.Model):
         # 1. Output for the regression task (e.g., Precipitation rate estimation)
         # 2. Output for the classification task (e.g., Rain classification)
         
-        # (batch_size, 1, Dense)
-        print('Inter outputs shape: ', inter_outputs.shape) 
         # Classification output
         out2 = self.classification_layer(inter_outputs)
 
         # Regression output 
         out = self.output_layer(inter_outputs) + 1
-
-        print('Output Shapes: out: {}, out2: {}'.format(out.shape, out2.shape))
 
         # stop the flow of gradients for the classification output 
 

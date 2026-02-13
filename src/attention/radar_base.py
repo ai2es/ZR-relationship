@@ -1,8 +1,4 @@
-from ast import Store, mod
-from math import log
-
-import test
-import tensorflow as tf 
+import tensorflow as tf
 from model_verify import *
 import os
 import re 
@@ -191,14 +187,11 @@ def load_dataset(args):
         if args.cache_dir is not None:
             if args.cache_dir=='RAM':
                 # If cache_dir is 'RAM', load the dataset file into memory
-                temp_data.cache()  # Cache the dataset in memory
+                temp_data = temp_data.cache()  # Cache the dataset in memory
             else:
                 cache_name = args.cache_dir + '/' + f"dataset_{i}_{int(time.time())}"
                 print(cache_name)
-                temp_data.cache(cache_name)
-        else:
-            # If no cache_dir is provided, load the dataset file without caching
-            temp_data = tf.data.Dataset.load(file)
+                temp_data = temp_data.cache(cache_name)
 
         if file in train_files: 
             train_datasets.append(temp_data)
@@ -283,17 +276,17 @@ def build_run_tags(args):
 
 # ---------------- Model load/save check ----------------
 
-def save_load_check(model): 
+def save_load_check(model, model_name):
 
     print('Testing model save and load functionality ...')
-    model.save(f'{args.model_name}.keras')
+    model.save(f'{model_name}.keras')
 
     print('Loading the model...')
-    model = keras.models.load_model(f'{args.model_name}.keras')
-    
+    model = keras.models.load_model(f'{model_name}.keras')
+
     print('Save Load check complete ...')
 
-    return model 
+    return model
 
 
 # ---------------- Dataset Filtering Functions ---------------- 
@@ -373,10 +366,6 @@ def replace_inf_nan(inputs, y):
     inputs = {k: tf.where(tf.math.is_finite(v), v, tf.zeros_like(v)) for k, v in inputs.items()}
 
     return inputs, y  # Return the modified inputs and labels
-
-def pick_station(inputs): 
-
-    return None
 
 # --------------- Experiment -----------
 
@@ -462,13 +451,6 @@ def make_scatter_plot(predictions_df, name='scatter_plot'):
     plt.close(gc)  # Close the figure to free up memory
     print(f'Scatter plot for {name} saved successfully!')  # Print a message to indicate the scatter plot is saved
     return None
-
-def plot_confusion_matrix(y_true, y_pred, classes, title='Confusion Matrix'): 
-    """
-    Function to plot the confusion matrix.
-    """ 
-
-    return None  # Placeholder for confusion matrix plotting function
 
 def plot_scatter_plot(model, test_dataset, args): 
     """

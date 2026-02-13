@@ -98,7 +98,7 @@ def check_path_for_xr(path):
     try:
         ds = xr.open_dataset(path)
         return True
-    except:
+    except Exception:
         return False
 
 def normalize_data(data):

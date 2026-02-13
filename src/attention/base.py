@@ -270,7 +270,7 @@ def check_path_for_xr(path):
     try:
         ds = xr.open_dataset(path)
         return True
-    except:
+    except Exception:
         return False
 
 def add_precip_rate(data):
@@ -884,17 +884,17 @@ def clean_data(x, y):
 
 # Execute
 
-def save_load_check(model): 
+def save_load_check(model, model_name):
 
     print('Testing model save and load functionality ...')
-    model.save(f'{args.model_name}.keras')
+    model.save(f'{model_name}.keras')
 
     print('Loading the model...')
-    model = keras.models.load_model(f'{args.model_name}.keras')
-    
+    model = keras.models.load_model(f'{model_name}.keras')
+
     print('Save Load check complete ...')
 
-    return model 
+    return model
 
 def execute_exp(args): 
     '''
@@ -1157,9 +1157,9 @@ def temporal_plot(data, model_predictions, test=False):
 
         # upload the plot to wandb 
         try:
-            wandb.log({"model_predictions": wandb.Image(fig)}) 
-        except:
-            plt.savefig('model_predictions.png') 
+            wandb.log({"model_predictions": wandb.Image(fig)})
+        except Exception:
+            plt.savefig('model_predictions.png')
             wandb.log({"model_predictions": wandb.Image('model_predictions.png')})
 
         plt.close()
@@ -1177,9 +1177,9 @@ def temporal_plot(data, model_predictions, test=False):
 
         # upload the plot to wandb 
         try:
-            wandb.log({"model_predictions_test": wandb.Image(fig)}) 
-        except:
-            plt.savefig('model_predictions_test.png') 
+            wandb.log({"model_predictions_test": wandb.Image(fig)})
+        except Exception:
+            plt.savefig('model_predictions_test.png')
             wandb.log({"model_predictions": wandb.Image('model_predictions_test.png')})
 
         plt.close()

@@ -18,18 +18,19 @@ class Encoder(Layer):
         self.layernorm1 = LayerNormalization(epsilon=1e-6)
         self.layernorm2 = LayerNormalization(epsilon=1e-6)
         self.dff_dmodel = Dense(d_model)
-        self.dropout1 = keras.layers.Dropout(dropout_rate) 
+        self.dropout1 = keras.layers.Dropout(dropout_rate)
+        self.dropout2 = keras.layers.Dropout(dropout_rate)
 
     def call(self, inputs):
-        # Self-attention 
+        # Self-attention
         inputs = self.layernorm0(inputs)
         inputs = self.dropout1(inputs)
         attn_output = self.attention(inputs, inputs)
         out1 = self.layernorm1(inputs + attn_output)
-        
-        # Feed-Forward network 
+
+        # Feed-Forward network
         ffn_output = self.ffn(out1)
-        ffn_output = self.dropout1(ffn_output)
+        ffn_output = self.dropout2(ffn_output)
         ffn_output = self.dff_dmodel(ffn_output)
         out2 = self.layernorm2(out1 + ffn_output)
         return out2 
@@ -64,23 +65,24 @@ class Decoder(Layer):
         self.crossattention = MultiHeadAttention(num_heads, d_model)
         self.ffn = Dense(dff, activation='elu') 
         self.dff_dmodel = Dense(d_model)
-        self.layernorm0 = LayerNormalization(epsilon=1e-6) 
-        self.layernorm1 = LayerNormalization(epsilon=1e-6) 
-        self.layernorm2 = LayerNormalization(epsilon=1e-6) 
+        self.layernorm0 = LayerNormalization(epsilon=1e-6)
+        self.layernorm1 = LayerNormalization(epsilon=1e-6)
+        self.layernorm2 = LayerNormalization(epsilon=1e-6)
+        self.layernorm3 = LayerNormalization(epsilon=1e-6)
 
     def call(self, inputs, context):
         # Self-attention
-        x = self.layernorm0(inputs) 
-        x = self.causalattention(x, x) 
+        x = self.layernorm0(inputs)
+        x = self.causalattention(x, x)
         x = self.layernorm1(inputs + x)
 
-        # Cross-attention 
-        x1 = self.crossattention(x, context) 
-        x = self.layernorm2(x1 + x) 
-        # Feed-Forward network 
-        x1 = self.ffn(x) 
-        x1 = self.dff_dmodel(x1) 
-        x = self.layernorm2(x1 + x) 
+        # Cross-attention
+        x1 = self.crossattention(x, context)
+        x = self.layernorm2(x1 + x)
+        # Feed-Forward network
+        x1 = self.ffn(x)
+        x1 = self.dff_dmodel(x1)
+        x = self.layernorm3(x1 + x) 
 
         # x = self.dropout1(x) 
 

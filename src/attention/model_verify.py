@@ -7,6 +7,16 @@ os.environ['KERAS_BACKEND'] = 'tensorflow'
 from keras.layers import Layer 
 from keras_hub.layers import TransformerEncoder, TransformerDecoder
 
+# Geographic constants for New York State boundaries
+NY_MAX_LAT = 45.0153   # Northernmost point
+NY_MIN_LAT = 40.4772   # Southernmost point
+NY_MAX_LON = -71.7517  # Easternmost point
+NY_MIN_LON = -79.7624  # Westernmost point
+
+# Radar grid defaults
+RADAR_START_LAT = 45.015
+RADAR_START_LON = -79.755
+RADAR_SPACING = 0.01
 
 
 # I am developing a transformer model with a CNN heads and a dense tail. 
@@ -21,7 +31,7 @@ class EmbedLatLon(Layer):
     # We also have a notion of normalization here. so the start and end lat lon can be normalized to 0-1 range.
     # We will set the default embedding to 64 dimensions. (32 Lat and 32 Lon each)
     # Spatially we will restrict the lat lon to be within the NY state. 
-    def __init__(self, embed_dim=64, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624, **kwargs):
+    def __init__(self, embed_dim=64, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON, **kwargs):
         '''
         
         Initialize the EmbedLatLon layer.
@@ -65,44 +75,6 @@ class EmbedLatLon(Layer):
         # concat_inputs will be (None, 10, 32)
      
         return keras.ops.cast(pos_encoding, dtype=tf.float32)
-
-    def positional_encoding_old(self, position, dimensionality):
-        '''
-        This function is used to create the positional encoding for the input data. 
-        The positional encoding is used to give the model a sense of the position of the station in Lat lon space. 
-
-        Args:
-            position: The position of the data in the lat lon space.
-            dimensionality: The dimensionality of the embedding space.
-
-        Returns:
-            A tensor of shape (1, position, dimensionality) representing the positional encoding.
-        '''
-    
-        epsilon = 1e-6   
-        # create n frequencies for the positional encoding 
-        w = 1/(tf.cast(tf.range(dimensionality//2, dtype=tf.float32), tf.float32) + epsilon)
-
-        encodings = tf.expand_dims(position, axis=-1) * tf.expand_dims(w, axis=0)
-        
-        # print('Encodings shape before squeeze: ', encodings.shape)
-        # remove the extra dimension that we created for the multiplication 
-        encodings = tf.squeeze(encodings) 
-
-        # print the shape of encodings
-        # print('Encodings shape: ', encodings.shape)
-        # scale encodings by 1000 
-        encodings = encodings * 1000 
-
-        # apply sin 
-        sines = tf.math.sin(encodings) 
-        # apply cos
-        cosines = tf.math.cos(encodings) 
-        pos_encoding = tf.concat([sines, cosines], axis=-1) 
-        # print('Postional encoding shape: ',pos_encoding.shape) 
-        # pos_encoding = tf.expand_dims(pos_encoding, axis=0) 
-        return tf.cast(pos_encoding, dtype=tf.float32) 
-
 
     def build(self, input_shape): 
         '''
@@ -159,7 +131,7 @@ class EmbedLatLon(Layer):
 
 @keras.saving.register_keras_serializable()
 class ExtractPatch(Layer):
-    def __init__(self, patch_size=(32, 32), start_lat = 45.015 , start_lon = -79.755, spacing = 0.01, decoder = False, **kwargs):
+    def __init__(self, patch_size=(32, 32), start_lat=RADAR_START_LAT, start_lon=RADAR_START_LON, spacing=RADAR_SPACING, decoder=False, **kwargs):
         '''
         This layer extracts a patch from the radar data based on the latitude and longitude inputs.
         Args:
@@ -253,7 +225,6 @@ class ExtractPatch(Layer):
             patch = radar_data[:, lat_idx[0] - patch_idx: lat_idx[0] + patch_idx, lon_idx[0] - patch_idx: lon_idx[0] + patch_idx, :]
 
 
-            print(f'Extracted patch shape for station {j}: {patch.shape}')
             batch_patches.append(patch)
         
         # Stack the patches to create a tensor of shape (batch_size, stations, patch_size[0], patch_size[1], channels)
@@ -262,7 +233,7 @@ class ExtractPatch(Layer):
 
 @keras.saving.register_keras_serializable()
 class ExtractPatchVectorized(Layer):
-    def __init__(self, patch_size=(32, 32), start_lat=45.015, start_lon=-79.755, spacing=0.01, **kwargs):
+    def __init__(self, patch_size=(32, 32), start_lat=RADAR_START_LAT, start_lon=RADAR_START_LON, spacing=RADAR_SPACING, **kwargs):
         super(ExtractPatchVectorized, self).__init__(**kwargs)
         self.patch_size = patch_size
         self.start_lat = start_lat
@@ -448,7 +419,7 @@ class Decoder(keras.layers.Layer):
         # Unpack the input shapes
         try:
             decoder_input_shape, encoder_sequence_shape = input_shape
-        except:
+        except (ValueError, TypeError):
             decoder_input_shape = input_shape
         
         # The output shape of the decoder typically matches the shape of its
@@ -529,8 +500,8 @@ class Mesoformer(keras.Model):
             self.kernel_regularizer = None
 
         # Lat Lon Embedding layer 
-        self.latLon_embedding_encoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)
-        self.latLon_embedding_decoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=45.0153, max_lon=-71.7517, min_lat=40.4772, min_lon=-79.7624)
+        self.latLon_embedding_encoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON)
+        self.latLon_embedding_decoder = EmbedLatLon(embed_dim=self.embed_dim, max_lat=NY_MAX_LAT, max_lon=NY_MAX_LON, min_lat=NY_MIN_LAT, min_lon=NY_MIN_LON)
 
         # Radiometer Stack 
         self.radiometerStack = build_radiometer_stack(num_radiometer_layers=self.num_radiometer_layers,
