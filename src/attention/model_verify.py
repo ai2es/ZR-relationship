@@ -557,8 +557,7 @@ class Mesoformer(keras.Model):
 
         # batch normalization layers
         self.encoder_range_bn = keras.layers.BatchNormalization(name='encoder_range_bn')
-        self.encoder_no_range_bn = keras.layers.BatchNormalization(name='encoder_no_range_bn')    
-        self.radiometer_input_bn = keras.layers.BatchNormalization(name='radiometer_input_bn') 
+        self.encoder_no_range_bn = keras.layers.BatchNormalization(name='encoder_no_range_bn')
         self.radar_input_bn = keras.layers.BatchNormalization(name='radar_input_bn')
 
         # Output layers
@@ -649,7 +648,10 @@ class Mesoformer(keras.Model):
         # MESONET INPUTS(encoder_inputs2):
         embeds = self.latLon_embedding_encoder(encoder_inputs2)
 
-        # Batch Normalization for the inputs 
+        # Save raw lat/lon coordinates before BN for radar patch extraction
+        encoder_raw_coords = encoder_inputs2
+
+        # Batch Normalization for the inputs
         encoder_inputs1 = self.encoder_range_bn(encoder_inputs1)  # Normalize the encoder inputs with range
         encoder_inputs2 = self.encoder_no_range_bn(encoder_inputs2)  # Normalize the encoder inputs without range
 
@@ -657,17 +659,14 @@ class Mesoformer(keras.Model):
         meso_shape = keras.ops.shape(mesonet_inputs)  # Get the shape of the mesonet inputs
 
         # RADIOMETER INPUTS (encoder_inputs1):
-        # Batch Normalization for the radiometer inputs
-        encoder_inputs1 = self.radiometer_input_bn(encoder_inputs1)  # Normalize the radiometer inputs
         radio_inputs = self.radiometerStack(encoder_inputs1)
         radio_inputs = keras.ops.squeeze(radio_inputs, axis=-2)  # Remove the extra dimensions
         radio_shape = keras.ops.shape(radio_inputs)  # Get the shape of the radiometer inputs
 
 
-        # RADAR INPUTS (radar_inputs, encoder_inputs2 has lat/lon information):
-        # Batch Normalization for the radar inputs
-        # radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs 
-        radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_inputs2)
+        # RADAR INPUTS (radar_inputs, encoder_raw_coords has lat/lon information):
+        # radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs
+        radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_raw_coords)
         radar_patches = self.radar_input_bn(radar_patches)  # Normalize the radar patches
         radar_features = self.radarStack(radar_patches)
         radar_features = keras.ops.squeeze(radar_features, axis=-2)  # Remove the extra dimensions
@@ -745,12 +744,11 @@ class Mesoformer(keras.Model):
         # out = self.output_layer(inter_outputs2)  # Linear activation for regression task 
         # stop the flow of gradients for the classification output 
 
-        nogo_out2 = self.stop_gradient_layer2(out2)  # Stop the flow of gradients for the classification output 
-        rnogo_out2 = keras.ops.round(nogo_out2)  # Round the output to get binary classification (0 or 1)
+        nogo_out2 = self.stop_gradient_layer2(out2)  # Stop the flow of gradients for the classification output
 
-        # Final regression output is the product of the regression output and the classification output 
-        reg_out = tf.math.multiply(out, rnogo_out2)  # Multiply the regression output with the classification output to get the final regression output
-        # reg_out = out * nogo_out2
+        # Final regression output is the product of the regression output and the classification output
+        # Use soft sigmoid gate (not hard round) for stable gradients during training
+        reg_out = out * nogo_out2
         # Squeeze extra output dimensions
         reg_out = keras.ops.squeeze(reg_out, axis=-1)  # Remove the extra channels dimension for regression output
         out2 = keras.ops.squeeze(out2, axis=-1)  # Remove the extra channels dimension for classification output

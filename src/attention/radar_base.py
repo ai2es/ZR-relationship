@@ -333,14 +333,16 @@ def filter_by_shape(inputs, y):
 def add_weights(inputs, y):
 
     """ Function to add weights to the dataset based on the target variable.
-    It adds a weight of 1.0 for non-zero target variables and 0.1 for zero target variables.
+    No rain (y[1]=0): weight 0.1
+    Rain (y[1]=1): weight is max(1.0, y[0]/10), capped at 2.0 for heavy rain.
+    This ensures light rain cases always get at least weight 1.0.
     """
     y1_float = tf.cast(y[1], tf.float32)
-    weights = tf.where(tf.equal(y1_float, 0.0), tf.constant(0.1, dtype=tf.float32), y[0]/10)
-    
-    # Where weights are greater than 1 set it to 2 -> this is to set high weights to the heavy rainfall cases. 
-    # forcing the model to learn more about these cases
-    weights = tf.where(weights > 1, 2.0, weights)
+    # For rain cases: scale by intensity but ensure minimum weight of 1.0
+    rain_weight = tf.maximum(1.0, y[0] / 10)
+    # Cap heavy rain weight at 2.0
+    rain_weight = tf.minimum(rain_weight, 2.0)
+    weights = tf.where(tf.equal(y1_float, 0.0), tf.constant(0.1, dtype=tf.float32), rain_weight)
 
     return inputs, y, weights
 

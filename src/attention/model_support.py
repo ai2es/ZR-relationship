@@ -490,8 +490,7 @@ class Mesoformer(keras.Model):
 
         # batch normalization layers
         self.encoder_range_bn = keras.layers.BatchNormalization(name='encoder_range_bn')
-        self.encoder_no_range_bn = keras.layers.BatchNormalization(name='encoder_no_range_bn')    
-        self.radiometer_input_bn = keras.layers.BatchNormalization(name='radiometer_input_bn') 
+        self.encoder_no_range_bn = keras.layers.BatchNormalization(name='encoder_no_range_bn')
         self.radar_input_bn = keras.layers.BatchNormalization(name='radar_input_bn')
 
         # Output layers
@@ -577,28 +576,25 @@ class Mesoformer(keras.Model):
         # MESONET INPUTS(encoder_inputs2):
         embeds = self.latLon_embedding_encoder(encoder_inputs2)
 
-        # Batch Normalization for the inputs 
+        # Save raw lat/lon coordinates before BN for radar patch extraction
+        encoder_raw_coords = encoder_inputs2
+
+        # Batch Normalization for the inputs
         encoder_inputs1 = self.encoder_range_bn(encoder_inputs1)  # Normalize the encoder inputs with range
-        encoder_inputs2 = self.encoder_no_range_bn(encoder_inputs2)  # Normalize the encoder inputs without range 
+        encoder_inputs2 = self.encoder_no_range_bn(encoder_inputs2)  # Normalize the encoder inputs without range
 
         mesonet_inputs = self.concat_layer_encoder([embeds, encoder_inputs2])  # Concatenate the lat lon embeddings with the encoder inputs
         meso_shape = keras.ops.shape(mesonet_inputs)  # Get the shape of the mesonet inputs
 
-        # meso_shape = tf.shape(encoder_inputs2)
-        # print('Mesonet Pipeline completed')
-
         # RADIOMETER INPUTS (encoder_inputs1):
-        # Batch Normalization for the radiometer inputs
-        encoder_inputs1 = self.radiometer_input_bn(encoder_inputs1)  # Normalize the radiometer inputs
         radio_inputs = self.radiometerStack(encoder_inputs1)
         radio_inputs = keras.ops.squeeze(radio_inputs, axis=-2)
         radio_shape = keras.ops.shape(radio_inputs)  # Get the shape of the radiometer inputs
 
 
-        # RADAR INPUTS (radar_inputs, encoder_inputs2 has lat/lon information):
-        # Batch Normalization for the radar inputs
+        # RADAR INPUTS (radar_inputs, encoder_raw_coords has lat/lon information):
         radar_inputs = self.radar_input_bn(radar_inputs)  # Normalize the radar inputs
-        radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_inputs2)
+        radar_patches = self.extract_patch_layer_encoder(radar_inputs, encoder_raw_coords)
         radar_features = self.radarStack(radar_patches)
         radar_features = keras.ops.squeeze(radar_features, axis=-2)  # Remove the extra dimensions
         # radar_features = tf.squeeze(radar_features) 
