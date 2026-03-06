@@ -34,7 +34,7 @@ nvidia-cublas-cu12==12.5.3.2
 numpy==2.0.2
 mdurl==0.1.2
 MarkupSafe==3.0.2
-Markdown==3.8
+Markdown==3.8.1
 idna==3.10
 grpcio==1.71.0
 gast==0.6.0
