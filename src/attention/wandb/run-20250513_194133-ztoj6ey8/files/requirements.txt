@@ -49,7 +49,7 @@ astunparse==1.6.3
 importlib_metadata==8.5.0
 markdown-it-py==3.0.0
 h2==4.1.0
-Markdown==3.6
+Markdown==3.8.1
 rich==13.9.4
 jax==0.4.31
 tensorboard==2.16.2
