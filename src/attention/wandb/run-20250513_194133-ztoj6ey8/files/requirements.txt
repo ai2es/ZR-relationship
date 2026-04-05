@@ -234,4 +234,4 @@ msgpack==1.1.0
 lz4==4.3.3
 cytoolz==1.0.1
 pyarrow==17.0.0
-distributed==2025.3.0
+distributed==2026.1.1
