@@ -15,7 +15,7 @@ MarkupSafe==3.0.2
 wrapt==1.17.1
 tensorboard_data_server==0.7.0
 dm-tree==0.1.8
-protobuf==4.25.3
+protobuf==5.29.6
 grpcio==1.62.2
 numpy==1.26.4
 scipy==1.15.1
