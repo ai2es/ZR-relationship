@@ -9,7 +9,7 @@ dask==2025.4.1
 keras-hub==0.20.0
 setuptools==78.1.1
 wheel==0.45.1
-pip==25.1
+pip==26.1
 namex==0.0.9
 libclang==18.1.1
 flatbuffers==25.2.10
